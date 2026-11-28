@@ -1,19 +1,24 @@
 """Tests for the training script (scripts/train.py).
 
-Contract (agreed 2026-11-19 / 2026-11-21):
+Contract (agreed 2026-11-19 / 2026-11-21, configuration files 2026-11-28):
 - every run writes into its own directory results/<name>_<seed>_<date-time>/ and never
   reuses an existing one,
-- the run directory holds everything needed to reproduce and replay the run: a copy of the
-  NEAT .ini, TrainingConfig (pickle and JSON) pointing at that copy, run arguments,
-  statistics CSVs, the best genome of every generation and the winner,
-- --pop-size overrides pop_size from the .ini,
+- --train_config and --neat_config take file names; the files are read from CONFIG_PATH
+  (configs/ in the repository),
+- the run directory holds everything needed to reproduce and replay the run: copies of the
+  training YAML and of the NEAT .ini, TrainingConfig (pickle and JSON) pointing at the copied
+  .ini, run arguments, statistics CSVs, the best genome of every generation and the winner,
+- variants (fitness, fixed base, ...) are separate YAML files; what the file says reaches the
+  saved config,
+- --pop_size overrides pop_size from the .ini,
 - checkpoints go to the run directory, not to the current working directory,
 - the serial mode (--workers 0 or 1) and the parallel mode give identical results,
 - the saved winner re-evaluates to exactly its saved fitness (determinism).
 
 The script is not a package module, so it is loaded from its file path. RESULTS_PATH and
-default_training_config are replaced in the loaded module: results go to a temporary
-directory and episodes are short (1 s instead of 10 s), so the tests stay fast.
+CONFIG_PATH are replaced in the loaded module: results go to a temporary directory, and the
+configs come from a temporary directory with copies of configs/train_config.yaml (only
+n_cycles lowered to 2, i.e. 1.35 s episodes) and configs/a1.ini, so the tests stay fast.
 """
 
 import argparse
@@ -24,14 +29,15 @@ import multiprocessing as mp
 import pickle
 import subprocess
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import neat
 import pybullet as p
 import pytest
+import yaml
 
 from neat_walking_robot.robot import A1_ROBOT_SPEC
+from neat_walking_robot.training.config import calculate_stride_params
 from neat_walking_robot.training.fitness import FitnessFunction
 
 from neat_walking_robot.training import evaluation
@@ -39,10 +45,15 @@ from neat_walking_robot.training import evaluation
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRAIN_PATH = REPO_ROOT / "scripts" / "train.py"
 POP_SIZE = 10
-SHORT_EPISODE = 1.0
+SHORT_CYCLES = 2  # 2 strides = 1.35 s episodes
+
+TRAIN_CONFIG = "train_config.yaml"
+FIXED_BASE_CONFIG = "fixed_base_toes.yaml"
+NEAT_CONFIG = "a1.ini"
 
 EXPECTED_FILES = {
     "a1.ini",
+    "train_config.yaml",
     "training_config.pkl",
     "training_config.json",
     "run_data.json",
@@ -61,25 +72,32 @@ def load_train_module():
     return module
 
 
+def write_config_dir(directory: Path) -> Path:
+    """Copies of the repository configs with short episodes, plus the fixed-base variant as a file."""
+    directory.mkdir()
+    (directory / NEAT_CONFIG).write_text((REPO_ROOT / "configs" / NEAT_CONFIG).read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / TRAIN_CONFIG).read_text(encoding="utf-8"))
+    raw["gait_scale"]["n_cycles"] = SHORT_CYCLES
+    (directory / TRAIN_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
+    raw["robot"]["overrides"] = {"use_fixed_base": True, "start_height": 1.0}
+    raw["fitness"]["function"] = "toes_path"
+    (directory / FIXED_BASE_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
+    small = (REPO_ROOT / "configs" / NEAT_CONFIG).read_text()
+    (directory / "small.ini").write_text(small.replace("pop_size              = 100", "pop_size              = 6"))
+    return directory
+
+
 @pytest.fixture
 def train(tmp_path, monkeypatch):
-    """train.py loaded as a module, writing to tmp_path/results, with short episodes.
+    """train.py loaded as a module, reading configs from tmp_path/configs and writing to
+    tmp_path/results, with short episodes.
 
     The working directory is an empty folder, so files written relative to the
     current directory (e.g. checkpoints without a path) can be detected.
     """
     module = load_train_module()
-    results = tmp_path / "results"
-    monkeypatch.setattr(module, "RESULTS_PATH", results)
-
-    original = module.default_training_config
-
-    def short_config(neat_config_path, seed):
-        config = original(neat_config_path, seed)
-        episode = replace(config.episode_params, episode_time=SHORT_EPISODE)
-        return replace(config, episode_params=episode)
-
-    monkeypatch.setattr(module, "default_training_config", short_config)
+    monkeypatch.setattr(module, "RESULTS_PATH", tmp_path / "results")
+    monkeypatch.setattr(module, "CONFIG_PATH", write_config_dir(tmp_path / "configs"))
 
     cwd = tmp_path / "cwd"
     cwd.mkdir()
@@ -92,13 +110,13 @@ def train(tmp_path, monkeypatch):
 
 
 def run(train, *, name="t", seed=3, generations=2, workers=0, pop_size=POP_SIZE,
-        fitness="distance", fixed_base=False) -> Path:
+        train_config=TRAIN_CONFIG, neat_config=NEAT_CONFIG) -> Path:
     """Runs main() and returns the new run directory. Defaults match train.py's argparse defaults."""
     results = train.RESULTS_PATH
     before = set(results.iterdir()) if results.exists() else set()
     args = argparse.Namespace(
         name=name, seed=seed, generations=generations, workers=workers, pop_size=pop_size,
-        fitness=fitness, fixed_base=fixed_base,
+        train_config=train_config, neat_config=neat_config,
     )
     train.main(args)
     if "client" in evaluation._worker:
@@ -148,12 +166,31 @@ def test_training_config_points_to_the_copied_ini(train):
     run_dir = run(train, seed=5)
     config = load_pickle(run_dir / "training_config.pkl")
     assert Path(config.neat_config_path).resolve() == (run_dir / "a1.ini").resolve()
-    assert (run_dir / "a1.ini").read_text() == (REPO_ROOT / "configs" / "a1.ini").read_text()
+    assert (run_dir / "a1.ini").read_text() == (train.CONFIG_PATH / "a1.ini").read_text()
     assert config.seed == 5
 
     saved = json.loads((run_dir / "training_config.json").read_text(encoding="utf-8"))
     assert saved["seed"] == 5
     assert Path(saved["neat_config_path"]).resolve() == (run_dir / "a1.ini").resolve()
+
+
+def test_training_yaml_is_copied_and_is_the_one_used(train):
+    """The run directory keeps the YAML it was trained with; its episode length reached the config."""
+    run_dir = run(train)
+    assert (run_dir / TRAIN_CONFIG).read_text(encoding="utf-8") == \
+        (train.CONFIG_PATH / TRAIN_CONFIG).read_text(encoding="utf-8")
+    config = load_pickle(run_dir / "training_config.pkl")
+    duration, _ = calculate_stride_params(0.312, 0.5, 9.81)
+    assert config.episode_params.episode_time == pytest.approx(SHORT_CYCLES * duration)
+
+
+def test_neat_config_argument_chooses_the_ini(train):
+    """--neat_config small.ini (pop_size 6, no --pop_size): that file is copied, used and pointed at."""
+    run_dir = run(train, neat_config="small.ini", pop_size=None, generations=1)
+    assert (run_dir / "small.ini").exists()
+    config = load_pickle(run_dir / "training_config.pkl")
+    assert Path(config.neat_config_path).resolve() == (run_dir / "small.ini").resolve()
+    assert [sum(int(x) for x in row) for row in read_rows(run_dir / "speciation.csv")] == [6]
 
 
 def test_run_data_records_the_arguments(train):
@@ -167,9 +204,9 @@ def test_run_data_records_the_arguments(train):
     assert data["neat-python_version"]
 
 
-def test_fitness_argument_reaches_the_saved_config(train):
+def test_default_training_config_reaches_the_saved_config(train):
     """The run directory must say how the run was made: in the pickle and in the readable JSON."""
-    run_dir = run(train, fitness="distance")
+    run_dir = run(train)
     config = load_pickle(run_dir / "training_config.pkl")
     assert config.fitness_function == FitnessFunction.DISTANCE
 
@@ -214,9 +251,9 @@ def test_fixed_base_is_off_by_default(train):
     assert config.robot_spec.start_height == A1_ROBOT_SPEC.start_height
 
 
-def test_fixed_base_argument_reaches_the_saved_config(train):
-    """--fixed_base pins the trunk 1 m up (legs in the air), in the pickle and in the JSON."""
-    run_dir = run(train, fitness="toes_path", fixed_base=True)
+def test_fixed_base_file_reaches_the_saved_config(train):
+    """A variant is a file: fixed trunk 1 m up and the toes-path fitness, in the pickle and in the JSON."""
+    run_dir = run(train, train_config=FIXED_BASE_CONFIG)
     config = load_pickle(run_dir / "training_config.pkl")
     assert config.robot_spec.use_fixed_base is True
     assert config.robot_spec.start_height == pytest.approx(1.0)
@@ -233,14 +270,14 @@ def test_command_line_parses(tmp_path):
     script = Path(__file__).resolve().parents[2] / "scripts" / "train.py"
     result = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
-    assert "--fixed_base" in result.stdout and "toes_path" in result.stdout
+    assert "--train_config" in result.stdout and "--neat_config" in result.stdout
 
 
-@pytest.mark.parametrize("fitness, fixed_base", [("distance", False), ("toes_path", True)])
-def test_saved_winner_reevaluates_to_its_saved_fitness(train, fitness, fixed_base):
+@pytest.mark.parametrize("train_config", [TRAIN_CONFIG, FIXED_BASE_CONFIG])
+def test_saved_winner_reevaluates_to_its_saved_fitness(train, train_config):
     """Everything replay.py needs is in the run directory, and the result is bit-identical,
     also for the fixed-base experiment (robot spec and fitness come from the saved config)."""
-    run_dir = run(train, generations=2, fitness=fitness, fixed_base=fixed_base)
+    run_dir = run(train, generations=2, train_config=train_config)
     winner = load_pickle(run_dir / "winner.pkl")
     config = load_pickle(run_dir / "training_config.pkl")
     neat_config = neat.Config(

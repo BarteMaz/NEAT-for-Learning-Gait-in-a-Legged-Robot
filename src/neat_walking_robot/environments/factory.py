@@ -24,3 +24,6 @@ def create_environment(env_type: EnvironmentType, env_data: BaseEnvironmentData,
             f"{env_type} expects {data_class.__name__} but got {type(env_data).__name__}"
         )
     return env_class(env_data, client, seed)
+
+def get_environment_data_type(env_type: EnvironmentType) -> type[BaseEnvironmentData]:
+    return _REGISTRY[env_type][1]

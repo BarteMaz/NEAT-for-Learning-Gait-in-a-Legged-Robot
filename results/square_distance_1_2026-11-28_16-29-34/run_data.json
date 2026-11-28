@@ -1,0 +1,12 @@
+{
+  "name": "square_distance",
+  "generations": 100,
+  "num_workers": 12,
+  "pop_size": 100,
+  "runtime": 2038.8271056999984,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "b3435843751cdb67343997423c05fa90b2b9cc26",
+    "dirty": true
+  }
+}

@@ -11,8 +11,7 @@ from time import perf_counter
 
 import neat
 from neat_walking_robot.training import (
-    FitnessFunction,
-    default_training_config,
+    load_training_config,
     eval_genome,
     eval_genomes,
     init_worker,
@@ -22,7 +21,7 @@ from neat_walking_robot.training import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = PROJECT_ROOT / "configs" / "a1.ini"
+CONFIG_PATH = PROJECT_ROOT / "configs"
 RESULTS_PATH = PROJECT_ROOT / "results"
 
 
@@ -55,17 +54,11 @@ def main(arguments):
     results_path.mkdir(parents=True, exist_ok=False)
 
     # read config
-    shutil.copy2(CONFIG_PATH, results_path)
-    training_config = default_training_config(results_path / CONFIG_PATH.name, arguments.seed)
+    shutil.copy2(CONFIG_PATH / arguments.neat_config, results_path)
+    shutil.copy2(CONFIG_PATH / arguments.train_config, results_path)
+    training_config = load_training_config(CONFIG_PATH / arguments.train_config, arguments.seed)
+    training_config = replace(training_config, neat_config_path=results_path / arguments.neat_config)
 
-    # adjust config based on arguments
-    training_config = replace(training_config, fitness_function=FitnessFunction(arguments.fitness))
-    if arguments.fixed_base:
-        training_config = replace(training_config, robot_spec=replace(
-            training_config.robot_spec,
-            use_fixed_base=arguments.fixed_base,
-            start_height=1.0
-        ))
     save_training_config_to_pickle(training_config, results_path)
     save_training_config_to_json(training_config, results_path)
 
@@ -138,13 +131,13 @@ def main(arguments):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--train_config", type=str, default="train_config.yaml")
+    parser.add_argument("--neat_config", type=str, default="a1.ini")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--generations", type=int, default=100)
     parser.add_argument("--pop_size", type=int, default=None)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--name", type=str, default="a1_train")
-    parser.add_argument("--fixed_base", action="store_true")
-    parser.add_argument("--fitness", type=str, choices=[f.value for f in FitnessFunction], default="distance")
     args = parser.parse_args()
 
     main(args)

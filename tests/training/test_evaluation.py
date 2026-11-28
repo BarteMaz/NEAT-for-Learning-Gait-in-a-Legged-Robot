@@ -7,7 +7,7 @@ Contract (agreed 2026-11-27; the phase inputs sin/cos were removed):
 - eval_genome is deterministic: the same genome gives the same fitness twice,
 - a network with all weights and biases 0 outputs 0, i.e. zero joint velocities, so the robot
   stays where it is and scores about 0 (it sags slowly: about 1.5 cm in a 2 s episode),
-- default_training_config uses FitnessFunction.DISTANCE (TrainingConfig itself has no default).
+- configs/train_config.yaml (the default training config) uses FitnessFunction.DISTANCE.
 """
 
 from pathlib import Path
@@ -21,7 +21,7 @@ from neat_walking_robot.environments import BaseEnvironmentData, EnvironmentType
 from neat_walking_robot.robot import A1_ROBOT_SPEC
 from neat_walking_robot.simulation import SimulationData
 from neat_walking_robot.training import evaluation
-from neat_walking_robot.training.config import default_training_config
+from neat_walking_robot.training.config import load_training_config
 from neat_walking_robot.training.episode import EpisodeParams
 from neat_walking_robot.training.fitness import FitnessFunction, FitnessParams
 
@@ -152,7 +152,7 @@ def test_network_gets_exactly_the_robot_observation(worker, neat_config, monkeyp
 
 
 def test_default_training_config_uses_the_distance_fitness():
-    config = default_training_config(Path(CONFIG_PATH), seed=0)
+    config = load_training_config(Path("configs/train_config.yaml"), seed=0)
     assert config.fitness_function == FitnessFunction.DISTANCE
 
 

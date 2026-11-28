@@ -1,0 +1,12 @@
+{
+  "name": "smoke",
+  "generations": 2,
+  "num_workers": 12,
+  "pop_size": 10,
+  "runtime": 4.369136699999217,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "b3435843751cdb67343997423c05fa90b2b9cc26",
+    "dirty": false
+  }
+}

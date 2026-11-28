@@ -4,11 +4,15 @@ import pybullet as p
 import pytest
 
 from neat_walking_robot.environments import (
+    BaseEnvironmentData,
     EnvironmentType,
     FlatEnvironment,
     RoughEnvironment,
+    RoughEnvironmentData,
     SlopeEnvironment,
+    SlopeEnvironmentData,
     create_environment,
+    get_environment_data_type,
 )
 
 # One entry per environment type: (expected class, name of the params fixture).
@@ -54,6 +58,23 @@ def test_factory_rejects_params_of_another_environment(
     params = request.getfixturevalue(wrong_params_fixture)()
     with pytest.raises(TypeError):
         create_environment(env_type, params, client, seed=0)
+
+
+@pytest.mark.parametrize(
+    "env_type", list(EnvironmentType), ids=lambda t: t.name.lower()
+)
+def test_data_type_is_the_one_the_factory_accepts(env_type, request, client):
+    """get_environment_data_type (used to read configs) must name exactly the params class that
+    create_environment accepts for that type (2026-11-28)."""
+    expected = {
+        EnvironmentType.FLAT: BaseEnvironmentData,
+        EnvironmentType.ROUGH: RoughEnvironmentData,
+        EnvironmentType.SLOPE: SlopeEnvironmentData,
+    }[env_type]
+    assert get_environment_data_type(env_type) is expected
+    params = request.getfixturevalue(EXPECTED[env_type][1])()
+    assert type(params) is get_environment_data_type(env_type)
+    create_environment(env_type, params, client, seed=0)
 
 
 def test_rejected_params_build_nothing(make_rough_params, client):

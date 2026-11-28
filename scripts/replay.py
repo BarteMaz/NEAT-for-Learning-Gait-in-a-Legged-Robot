@@ -22,6 +22,15 @@ def change_walls_opacity(env: BaseEnvironment, opacity: float, client_id: int) -
     for wall in walls_id:
         p.changeVisualShape(wall, -1, rgbaColor=[0.0, 1.0, 0.0, opacity], physicsClientId=client_id)
 
+def change_ground_texture(ground_id: int, texture: str, client_id: int) -> None:
+    texture_id = p.loadTexture(texture, physicsClientId=client_id)
+    p.changeVisualShape(
+        ground_id,
+        -1,
+        textureUniqueId=texture_id,
+        rgbaColor=[1.0, 1.0, 1.0, 1.0],
+        physicsClientId=client_id
+    )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -46,6 +55,7 @@ def main(arguments):
 
     # visual adjustments
     change_walls_opacity(env, 0.1, client)
+    change_ground_texture(env.ground, "checker_blue.png", client)
     p.resetDebugVisualizerCamera(5.5, 0, -89.9, [0, 0, 0], physicsClientId=client)
 
     # run episode
