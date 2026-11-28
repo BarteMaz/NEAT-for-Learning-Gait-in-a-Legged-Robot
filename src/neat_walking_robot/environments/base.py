@@ -34,7 +34,7 @@ class BaseEnvironmentData:
             raise ValueError("Ground height must be greater than 0")
         # Check for contradictions
         if self.end_distance + self.start_distance >= self.track_length:
-            raise ValueError("The sum of start and end distance must be less than the track length")
+            raise ValueError(f"The sum of start and end distance ({self.end_distance + self.start_distance}) must be less than the track length")
         if self.start_distance < 0.5 or self.end_distance < 0.5:
             raise ValueError("The start and end distance must be more or equal to 0.5")
 

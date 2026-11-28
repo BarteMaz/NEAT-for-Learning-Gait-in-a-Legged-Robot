@@ -17,12 +17,14 @@ from neat_walking_robot.training.episode import EndReason, EpisodeMetrics
 from neat_walking_robot.training.fitness import FITNESS, FitnessFunction, FitnessParams, distance, toes_total_path
 
 T = 10.0
+TOES = ("FR_toe", "FL_toe", "RR_toe", "RL_toe")
 PARAMS = FitnessParams(goal_bonus=2.0, penalty=1.0)
 
 
 def metrics(max_distance: float, reason: EndReason, duration: float = T, toes_path_length: float = 0.0) -> EpisodeMetrics:
-    return EpisodeMetrics(max_distance=max_distance, toes_path_length=toes_path_length, end_reason=reason,
-                          episode_length=T, duration=duration)
+    return EpisodeMetrics(max_distance=max_distance, toes_path_length=toes_path_length,
+                          duty_factor=dict.fromkeys(TOES, 0.6), touchdowns=dict.fromkeys(TOES, 10),
+                          end_reason=reason, episode_length=T, duration=duration)
 
 
 @pytest.mark.parametrize("reason", list(EndReason))

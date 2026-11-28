@@ -30,6 +30,8 @@ class EpisodeParams:
 class EpisodeMetrics:
     max_distance: float
     toes_path_length: float
+    duty_factor: dict[str, float]
+    touchdowns: dict[str, int]
     end_reason: EndReason
     episode_length: float
     duration: float
@@ -51,6 +53,16 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     robot.reset()
     start_x, start_y = robot.start_base_position[0:2]
     toes_position = robot.get_toes_world_position()
+    stance = {}
+    toes_states = {}
+    touchdowns = {}
+    for toe_name, contact in robot.get_toes_contact_points().items():
+        stance[toe_name] = 0.0
+        toes_states[toe_name] = {}
+        toes_states[toe_name]["buffer"] = [contact]
+        toes_states[toe_name]["state"] = contact
+        touchdowns[toe_name] = 0
+    samples = 0
     walls_id = [env.wall_back, env.wall_left, env.wall_right, env.wall_front]
 
     for n in range(action_number):
@@ -76,6 +88,18 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         if max_distance < current_distance:
             max_distance = current_distance
 
+        for toe_name, value in robot.get_toes_contact_points().items():
+            stance[toe_name] += value
+            # detect if toe state changed
+            toes_states[toe_name]["buffer"].append(value)
+            if sum(toes_states[toe_name]["buffer"]) == 0 and toes_states[toe_name]["state"] == 1:
+                toes_states[toe_name]["state"] = 0
+            if sum(toes_states[toe_name]["buffer"]) == 2 and toes_states[toe_name]["state"] == 0:
+                toes_states[toe_name]["state"] = 1
+                touchdowns[toe_name] += 1
+            toes_states[toe_name]["buffer"].pop(0)
+        samples += 1
+
         # check end conditions
         for wall in walls_id:
             if len(p.getContactPoints(bodyA=wall, bodyB=robot.robot_id, physicsClientId=client_id)):
@@ -97,9 +121,14 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         reason = EndReason.TIME_LIMIT
         episode_duration = params.episode_time
 
+    for k, v in stance.items():
+        stance[k] = v / samples
+
     measurements = EpisodeMetrics(
         max_distance=max_distance,
         toes_path_length=float(toes_path_length),
+        duty_factor=stance,
+        touchdowns=touchdowns,
         end_reason=reason,
         episode_length=params.episode_time,
         duration=episode_duration,

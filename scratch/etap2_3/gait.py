@@ -52,6 +52,17 @@ def sine_gait_action(t, params):
     return [0.0, FR_RL_thigh, FR_RL_calf, 0.0, FL_RR_thigh, FL_RR_calf, 0.0, FL_RR_thigh, FL_RR_calf, 0.0, FR_RL_thigh,
             FR_RL_calf]
 
+def sine_velocity_action(t, params):
+    f = params['f']
+    a_thigh = params['at']
+    a_calf = params['ac']
+
+    fr_rl_thigh = a_thigh * 2 * np.pi * f * np.cos(2 * np.pi * f * t)
+    fr_rl_calf = a_calf * 2 * np.pi * f * np.cos(2 * np.pi * f * t + (np.pi / 2))
+    fl_rr_thing = a_thigh * 2 * np.pi * f * np.cos(2 * np.pi * f * t + np.pi)
+    fl_rr_calf = a_calf * 2 * np.pi * f * np.cos(2 * np.pi * f * t + (np.pi / 2) + np.pi)
+    return [0.0, fr_rl_thigh, fr_rl_calf, 0.0, fl_rr_thing, fl_rr_calf, 0.0, fl_rr_thing, fl_rr_calf, 0.0, fr_rl_thigh,
+            fr_rl_calf]
 
 # results = {
 #     "frequencies": [],
@@ -87,7 +98,7 @@ def sine_gait_action(t, params):
 #             a1.reset()
 #             for n in range(n_actions):
 #                 t = n * k * sim_data.dt
-#                 action = sine_gait_action(t, params)
+#                 action = sine_velocity_action(t, params)
 #                 a1.apply_action(action)
 #                 for _ in range(k):
 #                     p.stepSimulation(physicsClientId=client)
@@ -139,18 +150,17 @@ for i in range(360):
     p.stepSimulation(physicsClientId=client)
 
 params = {
-    "f": 3.0,
-    "at": 0.4,
+    "f": 1.0,
+    "at": 0.2,
     "ac": 0.3
 }
 n = 0
 while p.isConnected(physicsClientId=client):
     t = n * k * sim_data.dt
     n = n + 1
-    action = sine_gait_action(t, params)
+    action = sine_velocity_action(t, params)
     a1.apply_action(action)
     for _ in range(k):
         pos, _ = p.getBasePositionAndOrientation(a1.robot_id, physicsClientId=client)
-        p.resetDebugVisualizerCamera(8.0, 0, -89.9, [pos[0], pos[1], 0])
         p.stepSimulation(physicsClientId=client)
         time.sleep(dt)

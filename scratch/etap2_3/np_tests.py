@@ -8,10 +8,11 @@ y = [2, 3, 4, 5, 6, 8]
 res = np.abs(np.asarray(x) - np.asarray(y))
 
 
+stance = np.zeros(4)
 
-res2 = (np.asarray([0, 0, 0, 0, 0, 0]) * 2 + res) / 3
+stance += [1, 1, 0, 1]
 
-print(res2)
+print(stance)
 
 
 

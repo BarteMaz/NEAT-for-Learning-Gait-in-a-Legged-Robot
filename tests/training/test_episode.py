@@ -8,6 +8,11 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
 - toes_path_length = total path of the four toes in the world frame: the sum over toes and over
   actions of |toe position after the action - before it|, sampled once per action (k physics steps);
   the last action before an end condition counts too (2026-11-28),
+- duty_factor (2026-11-28): for every toe, by name, the fraction of executed actions after which the
+  raw contact was 1 (denominator = actions actually run, not planned),
+- touchdowns (2026-11-28): for every toe, by name, the number of debounced lift-off -> stance changes.
+  The state changes only after 2 consecutive samples that contradict it; the initial state is the
+  contact right after reset. Only the last 2 samples matter, however long the history,
 - the episode ends on a fall or on contact with any of the four walls, otherwise at the time limit,
 - duration is the simulated time actually run: (actions executed) * k * dt,
 - the same policy gives identical metrics twice,
@@ -214,6 +219,110 @@ def test_toes_path_of_one_swinging_joint_matches_the_geometry(client):
 
     assert swept == pytest.approx(4 * ACTION_TIME * 0.5 * A1_ROBOT_SPEC.max_joint_velocity, rel=0.05)
     assert m.toes_path_length == pytest.approx(r * swept, rel=0.01)
+
+
+# --- duty factor and touchdowns -------------------------------------------------
+
+TOES = A1_ROBOT_SPEC.toes_links_names
+
+
+def scripted_contacts(robot, initial: dict, per_action: list[dict], policy_state: dict):
+    """Replaces the robot's contact reading: `initial` right after reset, then per_action[i] during
+    action i. The test policy sets policy_state["i"], so the extra reading inside get_observation
+    (before the policy) does not shift the script."""
+    def read():
+        i = policy_state["i"]
+        return dict(initial) if i < 0 else dict(per_action[i])
+    robot.get_toes_contact_points = read
+
+
+def run_scripted(world, fr_initial: int, fr_sequence: list[int]):
+    """FR follows fr_sequence, the other toes stay on the ground; one action per sample."""
+    env, robot = world
+    state = {"i": -1}
+    initial = {**dict.fromkeys(TOES, 1), "FR_toe": fr_initial}
+    script = [{**dict.fromkeys(TOES, 1), "FR_toe": c} for c in fr_sequence]
+    scripted_contacts(robot, initial, script, state)
+
+    def policy(obs):
+        state["i"] += 1
+        return np.zeros(12)
+
+    episode = EpisodeParams(episode_time=len(fr_sequence) * ACTION_TIME, k=EPISODE.k)
+    return run_episode(robot, env, policy, DT, episode)
+
+
+def test_metrics_cover_every_toe_by_name(world):
+    env, robot = world
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert set(m.duty_factor) == set(TOES)
+    assert set(m.touchdowns) == set(TOES)
+
+
+def test_standing_robot_has_full_stance_and_no_touchdowns(world):
+    env, robot = world
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert m.duty_factor == dict.fromkeys(TOES, 1.0)
+    assert m.touchdowns == dict.fromkeys(TOES, 0)
+
+
+def test_hanging_robot_has_no_stance_and_no_touchdowns(client):
+    spec = dataclasses.replace(A1_ROBOT_SPEC, use_fixed_base=True, start_height=1.0)
+    env, robot = build(client, spec)
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert m.duty_factor == dict.fromkeys(TOES, 0.0)
+    assert m.touchdowns == dict.fromkeys(TOES, 0)
+
+
+def test_a_drop_gives_touchdowns_and_less_stance(world):
+    """Lifted 0.2 m at action 30 and dropped: every toe lands at least once. A landing can bounce,
+    so 1 or 2 touchdowns (measured 2026-11-28: 1 per toe from 0.2 m, a front toe bounces at 0.1 m)."""
+    env, robot = world
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0, 0.2), LEVEL)}), DT, EPISODE)
+    for toe in TOES:
+        assert m.touchdowns[toe] in (1, 2), toe
+        assert 0.7 < m.duty_factor[toe] < 1.0, toe
+
+
+def test_duty_factor_counts_only_the_actions_actually_run(world):
+    """Moved into the front wall before action 30: 31 actions with the feet on the ground give 1.0
+    (the planned 120 actions as denominator would give about 0.26)."""
+    env, robot = world
+    m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, EPISODE)
+    assert m.end_reason == EndReason.WALL
+    for toe in TOES:
+        assert m.duty_factor[toe] == pytest.approx(1.0, abs=0.05), toe
+
+
+def test_duty_factor_is_the_fraction_of_samples_in_contact(world):
+    m = run_scripted(world, 1, [1] * 30 + [0] * 90)
+    assert m.duty_factor["FR_toe"] == pytest.approx(30 / 120)
+    assert m.duty_factor["FL_toe"] == pytest.approx(1.0)
+
+
+def test_single_sample_flicker_is_not_a_touchdown(world):
+    """Stance, lift-off, a one-sample contact, swing, a real landing, lift-off, a real landing: 2."""
+    m = run_scripted(world, 1, [1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 0, 1, 1])
+    assert m.touchdowns["FR_toe"] == 2
+    assert m.touchdowns["FL_toe"] == 0
+
+
+def test_contact_every_other_sample_never_counts(world):
+    m = run_scripted(world, 0, [0, 1, 0, 1, 0, 1, 0, 1, 0])
+    assert m.touchdowns["FR_toe"] == 0
+
+
+def test_a_long_stance_does_not_block_later_touchdowns(world):
+    """50 samples of standing, then 3 regular cycles (16 in the air, 24 on the ground): 3 touchdowns.
+    Only the last 2 samples may decide; a history that keeps growing would never sum to 0 again."""
+    m = run_scripted(world, 1, [1] * 50 + ([0] * 16 + [1] * 24) * 3)
+    assert m.touchdowns["FR_toe"] == 3
+
+
+def test_a_toe_in_the_air_at_reset_counts_its_landing(world):
+    """The initial state comes from the contact after reset: a toe in the air that lands is a touchdown."""
+    m = run_scripted(world, 0, [1, 1, 1, 1])
+    assert m.touchdowns["FR_toe"] == 1
 
 
 # --- end reasons ------------------------------------------------------------

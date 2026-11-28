@@ -1,6 +1,7 @@
 import json
 import pickle
 import neat
+import numpy as np
 from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
@@ -27,23 +28,34 @@ class TrainingConfig:
     neat_config_path: Path
     seed: int
 
+HIP_HEIGHT = 0.312
+TARGET_SPEED = 0.5
+N_CYCLES = 100
+ARENA_MARGIN = 3
+
+def calculate_stride_params(height: float, velocity: float, gravity: float) -> tuple[float, float]:
+    stride_length = 2.3 * height * np.pow((np.pow(velocity, 2) / (gravity * height)), 0.3)
+    stride_duration = stride_length / velocity
+    return stride_duration, stride_length
 
 def default_training_config(neat_config_path: Path, seed: int) -> TrainingConfig:
     simulation_data = SimulationData()
+    stride_duration, stride_length = calculate_stride_params(HIP_HEIGHT, TARGET_SPEED, -simulation_data.gravity[2])
+    half = ARENA_MARGIN * stride_length * N_CYCLES
     env_data = BaseEnvironmentData(
-        track_length=6.0,
-        track_width=3.0,
+        track_length=half * 2,
+        track_width=half * 2,
         wall_height=3.0,
         wall_thickness=0.25,
         ground_thickness=0.20,
         end_distance=1.0,
-        start_distance=1.0,
+        start_distance=half,
         friction=1.0,
         lowest_ground_point=-0.20,
     )
     robot_data = A1_ROBOT_SPEC
     episode_params = EpisodeParams(
-        episode_time=10.0,
+        episode_time=N_CYCLES * stride_duration,
         k=4
     )
     fit_params = FitnessParams(
