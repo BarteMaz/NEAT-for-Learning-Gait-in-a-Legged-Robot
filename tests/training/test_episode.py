@@ -14,6 +14,9 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
   The state changes only after 2 consecutive samples that contradict it; the initial state is the
   contact right after reset. Only the last 2 samples matter, however long the history,
 - the episode ends on a fall or on contact with any of the four walls, otherwise at the time limit,
+- a fall is a tilt past fall_threshold OR a contact of any robot part other than the toes with the
+  ground (trunk, hips, shoulders, thighs, calves; agreed 2026-11-28); it ends the episode right after
+  that action and reports its duration like every other end,
 - duration is the simulated time actually run: (actions executed) * k * dt,
 - the same policy gives identical metrics twice,
 - all PyBullet calls go to the robot's own server.
@@ -327,6 +330,51 @@ def test_a_toe_in_the_air_at_reset_counts_its_landing(world):
 
 # --- end reasons ------------------------------------------------------------
 
+def fold_legs_at(robot, index: int, tilt_log: list):
+    """Before action `index` the legs are folded up (thighs up, calves folded): the level trunk drops
+    about 0.3 m flat onto the ground. Logs the largest |roll|, |pitch| seen by the policy."""
+    state = {"n": 0}
+
+    def policy(obs):
+        if state["n"] == index:
+            for name, joint_id in robot.moving_joints_id.items():
+                angle = 3.9 if "upper" in name else (-2.6 if "lower" in name else 0.0)
+                p.resetJointState(robot.robot_id, joint_id, angle, physicsClientId=robot.client_id)
+        state["n"] += 1
+        orientation = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=robot.client_id)[1]
+        tilt_log.append(max(abs(a) for a in p.getEulerFromQuaternion(orientation)[0:2]))
+        return np.zeros(12)
+
+    return policy, state
+
+
+def test_standing_on_the_toes_is_not_a_fall(world):
+    """Only the toes touch the ground: the body-contact check must not fire (2 s, full time)."""
+    env, robot = world
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert m.end_reason == EndReason.TIME_LIMIT
+    assert m.duration == pytest.approx(EPISODE.episode_time)
+
+
+def test_level_trunk_on_the_ground_is_a_fall(world):
+    """The trunk lands flat (tilt about 0.01 rad, far below fall_threshold): only the body-contact
+    criterion can end this episode."""
+    env, robot = world
+    tilt = []
+    policy, state = fold_legs_at(robot, 30, tilt)
+    m = run_episode(robot, env, policy, DT, EPISODE)
+    assert m.end_reason == EndReason.BODY_CONTACT
+    assert max(tilt) < 0.1
+    assert 31 * ACTION_TIME <= m.duration < EPISODE.episode_time
+
+
+def test_body_contact_fall_reports_the_time_actually_run(world):
+    """Like every other end: duration = actions executed * k * dt (not 0, not the full episode)."""
+    env, robot = world
+    policy, state = fold_legs_at(robot, 30, [])
+    m = run_episode(robot, env, policy, DT, EPISODE)
+    assert m.duration == pytest.approx(state["n"] * ACTION_TIME)
+
 def test_fall_is_detected(world):
     env, robot = world
     m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.2, 0, 0))}), DT, EPISODE)
@@ -335,21 +383,24 @@ def test_fall_is_detected(world):
 
 def test_fall_uses_fall_threshold_not_the_observation_scale(client):
     """Roll 1.0 rad is past fall_threshold 0.8: the episode ends right after the tilt,
-    even though roll_and_pitch_scale (2.0) is larger than the tilt."""
+    even though roll_and_pitch_scale (2.0) is larger than the tilt.
+    The tilted robot is lifted 1 m, so no part touches the ground: only the tilt criterion acts."""
     spec = dataclasses.replace(A1_ROBOT_SPEC, fall_threshold=0.8, roll_and_pitch_scale=2.0)
     env, robot = build(client, spec)
-    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.0, 0, 0))}), DT, EPISODE)
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0, 1.0), (1.0, 0, 0))}), DT, EPISODE)
     assert m.end_reason == EndReason.FALL
     assert m.duration <= 32 * ACTION_TIME + 1e-9
 
 
-def test_no_fall_when_threshold_is_above_any_angle(client):
-    """|roll| and |pitch| never exceed pi, so with fall_threshold = pi nothing counts as a fall,
-    even with a small roll_and_pitch_scale (0.3) that a mixed-up field would use as threshold."""
+def test_no_tilt_fall_when_threshold_is_above_any_angle(client):
+    """|roll| and |pitch| never exceed pi, so with fall_threshold = pi the tilt alone never ends the
+    episode, even with a small roll_and_pitch_scale (0.3) that a mixed-up field would use as threshold.
+    Lifted 1 m, the tilted robot is in the air for about 0.45 s: the episode must outlive the tilt
+    (it may end later, when a shoulder hits the ground: that is the body-contact criterion)."""
     spec = dataclasses.replace(A1_ROBOT_SPEC, fall_threshold=math.pi, roll_and_pitch_scale=0.3)
     env, robot = build(client, spec)
-    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.0, 0, 0))}), DT, EPISODE)
-    assert m.end_reason != EndReason.FALL
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0, 1.0), (1.0, 0, 0))}), DT, EPISODE)
+    assert m.duration > 40 * ACTION_TIME
 
 
 def wall_positions():

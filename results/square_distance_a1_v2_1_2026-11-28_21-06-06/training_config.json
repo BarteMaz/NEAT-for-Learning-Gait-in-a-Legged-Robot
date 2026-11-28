@@ -63,6 +63,6 @@
     "penalty": 1.0
   },
   "fitness_function": "DISTANCE",
-  "neat_config_path": "C:\\Users\\X\\neat-walking-robot\\results\\smoke_1_2026-11-28_16-26-12\\a1.ini",
+  "neat_config_path": "C:\\Users\\X\\neat-walking-robot\\results\\square_distance_a1_v2_1_2026-11-28_21-06-06\\a1_v2.ini",
   "seed": 1
 }
