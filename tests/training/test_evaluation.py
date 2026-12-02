@@ -33,7 +33,7 @@ TRAINING = evaluation.TrainingConfig(
     env_type=EnvironmentType.FLAT,
     env_data=BaseEnvironmentData(
         track_length=6.0, track_width=3.0, wall_height=1.0, wall_thickness=0.25,
-        ground_thickness=0.2, friction=1.0, start_distance=1.0, end_distance=1.0,
+        ground_thickness=0.2, friction=1.0, start_pos=(-2.0, 0.0),
     ),
     robot_spec=A1_ROBOT_SPEC,
     episode_params=EpisodeParams(episode_time=2.0, k=4),  # short: tests stay fast

@@ -56,10 +56,11 @@ ANGLE_TOL = 0.05  # rad
 # Bullet joint limits are soft: driven into a limit at full torque a joint overshoots it by ~0.07 rad.
 LIMIT_TOL = 0.1  # rad
 
-# Flat track large enough for A1; same shape as BASE_PARAMS in conftest.py.
+# Flat track large enough for A1; same shape as BASE_PARAMS in conftest.py. The robot starts 1 m from
+# the back wall, as with the old start_distance = 1.0 (replaced by start_pos on 2026-12-02).
 FLAT_PARAMS = BaseEnvironmentData(
     track_length=6.0, track_width=2.0, wall_height=1.0, wall_thickness=0.15,
-    ground_thickness=0.2, friction=0.8, start_distance=1.0, end_distance=1.0,
+    ground_thickness=0.2, friction=0.8, start_pos=(-2.0, 0.0),
 )
 # Trunk pinned 1 m above the ground, so the legs swing freely.
 HANGING_SPEC = dataclasses.replace(A1_ROBOT_SPEC, use_fixed_base=True, start_height=1.0)

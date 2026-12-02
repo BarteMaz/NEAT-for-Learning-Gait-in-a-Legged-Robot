@@ -17,6 +17,8 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
 - a fall is a tilt past fall_threshold OR a contact of any robot part other than the toes with the
   ground (trunk, hips, shoulders, thighs, calves; agreed 2026-11-28); it ends the episode right after
   that action and reports its duration like every other end,
+- the body-contact part is switched by EpisodeParams.end_on_body_contact (default True; 2026-12-02):
+  with False only the tilt is a fall, and a trunk lying flat on the ground no longer ends the episode,
 - duration is the simulated time actually run: (actions executed) * k * dt,
 - the same policy gives identical metrics twice,
 - all PyBullet calls go to the robot's own server.
@@ -42,7 +44,7 @@ OBS_LEN = 33
 # Start at x = -2, walls: back at x = -3, front at x = +3, sides at y = +-1.5.
 TRACK = BaseEnvironmentData(
     track_length=6.0, track_width=3.0, wall_height=1.0, wall_thickness=0.25,
-    ground_thickness=0.2, friction=1.0, start_distance=1.0, end_distance=1.0,
+    ground_thickness=0.2, friction=1.0, start_pos=(-2.0, 0.0),
 )
 
 
@@ -189,7 +191,7 @@ def test_last_action_before_the_end_counts(world):
     env, robot = world
     m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, EPISODE)
     assert m.end_reason == EndReason.WALL
-    jump = (TRACK.track_length / 2 - 0.15) - (-(TRACK.track_length / 2 - TRACK.start_distance))
+    jump = (TRACK.track_length / 2 - 0.15) - TRACK.start_pos[0]
     assert m.toes_path_length == pytest.approx(4 * jump, abs=0.1)
 
 
@@ -374,6 +376,38 @@ def test_body_contact_fall_reports_the_time_actually_run(world):
     policy, state = fold_legs_at(robot, 30, [])
     m = run_episode(robot, env, policy, DT, EPISODE)
     assert m.duration == pytest.approx(state["n"] * ACTION_TIME)
+
+def test_body_contact_criterion_is_on_by_default():
+    assert EpisodeParams(episode_time=2.0, k=4).end_on_body_contact is True
+
+
+def test_without_body_contact_a_flat_trunk_on_the_ground_runs_to_the_time_limit(world):
+    """Same scene as test_level_trunk_on_the_ground_is_a_fall, flag off: the tilt stays small, so nothing
+    ends the episode and it runs the full time."""
+    env, robot = world
+    tilt = []
+    policy, _ = fold_legs_at(robot, 30, tilt)
+    params = dataclasses.replace(EPISODE, end_on_body_contact=False)
+    m = run_episode(robot, env, policy, DT, params)
+    assert m.end_reason == EndReason.TIME_LIMIT
+    assert m.duration == pytest.approx(EPISODE.episode_time)
+    assert max(tilt) < 0.1
+
+
+def test_without_body_contact_the_tilt_still_ends_the_episode(world):
+    env, robot = world
+    params = dataclasses.replace(EPISODE, end_on_body_contact=False)
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.2, 0, 0))}), DT, params)
+    assert m.end_reason == EndReason.FALL
+    assert m.duration <= 32 * ACTION_TIME + 1e-9
+
+
+def test_without_body_contact_a_wall_still_ends_the_episode(world):
+    env, robot = world
+    params = dataclasses.replace(EPISODE, end_on_body_contact=False)
+    m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, params)
+    assert m.end_reason == EndReason.WALL
+
 
 def test_fall_is_detected(world):
     env, robot = world

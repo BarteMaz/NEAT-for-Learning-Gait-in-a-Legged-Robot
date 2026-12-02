@@ -18,7 +18,7 @@ Contract (agreed 2026-11-19 / 2026-11-21, configuration files 2026-11-28):
 The script is not a package module, so it is loaded from its file path. RESULTS_PATH and
 CONFIG_PATH are replaced in the loaded module: results go to a temporary directory, and the
 configs come from a temporary directory with copies of configs/train_config.yaml (only
-n_cycles lowered to 2, i.e. 1.35 s episodes) and configs/a1.ini, so the tests stay fast.
+episode_time lowered to 1.35 s) and configs/a1.ini, so the tests stay fast.
 """
 
 import argparse
@@ -37,7 +37,6 @@ import pytest
 import yaml
 
 from neat_walking_robot.robot import A1_ROBOT_SPEC
-from neat_walking_robot.training.config import calculate_stride_params
 from neat_walking_robot.training.fitness import FitnessFunction
 
 from neat_walking_robot.training import evaluation
@@ -45,7 +44,7 @@ from neat_walking_robot.training import evaluation
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRAIN_PATH = REPO_ROOT / "scripts" / "train.py"
 POP_SIZE = 10
-SHORT_CYCLES = 2  # 2 strides = 1.35 s episodes
+SHORT_EPISODE = 1.35  # s; set directly in the YAML since 2026-12-02 (was 2 strides of the gait scale)
 
 TRAIN_CONFIG = "train_config.yaml"
 FIXED_BASE_CONFIG = "fixed_base_toes.yaml"
@@ -77,7 +76,7 @@ def write_config_dir(directory: Path) -> Path:
     directory.mkdir()
     (directory / NEAT_CONFIG).write_text((REPO_ROOT / "configs" / NEAT_CONFIG).read_text())
     raw = yaml.safe_load((REPO_ROOT / "configs" / TRAIN_CONFIG).read_text(encoding="utf-8"))
-    raw["gait_scale"]["n_cycles"] = SHORT_CYCLES
+    raw["episode"]["episode_time"] = SHORT_EPISODE
     (directory / TRAIN_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
     raw["robot"]["overrides"] = {"use_fixed_base": True, "start_height": 1.0}
     raw["fitness"]["function"] = "toes_path"
@@ -180,8 +179,7 @@ def test_training_yaml_is_copied_and_is_the_one_used(train):
     assert (run_dir / TRAIN_CONFIG).read_text(encoding="utf-8") == \
         (train.CONFIG_PATH / TRAIN_CONFIG).read_text(encoding="utf-8")
     config = load_pickle(run_dir / "training_config.pkl")
-    duration, _ = calculate_stride_params(0.312, 0.5, 9.81)
-    assert config.episode_params.episode_time == pytest.approx(SHORT_CYCLES * duration)
+    assert config.episode_params.episode_time == pytest.approx(SHORT_EPISODE)
 
 
 def test_neat_config_argument_chooses_the_ini(train):

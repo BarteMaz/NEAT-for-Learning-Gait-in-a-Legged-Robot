@@ -14,32 +14,30 @@ import pybullet as p
 import time
 
 FLAT_ENV_DATA = BaseEnvironmentData(
-    track_length=6.0,
-    track_width=3.0,
+    track_length=100.0,
+    track_width=100.0,
     wall_height=3.0,
     wall_thickness=0.25,
     ground_thickness=0.20,
-    end_distance=1.0,
-    start_distance=1.0,
+    start_pos=(0.0, 0.0),
     friction=1.0,
     lowest_ground_point=-0.20,
 )
 
 ROUGH_ENV_DATA = RoughEnvironmentData(
-    track_length=6.0,
-    track_width=3.0,
+    track_length=80.0,
+    track_width=80.0,
     wall_height=3.0,
     wall_thickness=0.25,
     ground_thickness=0.20,
-    end_distance= 1.0,
-    start_distance= 1.0,
+    start_pos=(0.0, 0.0),
     friction= 1.0,
     lowest_ground_point= -0.3,
     buffer_space=0.5,
-    cell_size= 0.05,
+    cell_size= 0.25,
     amplitude=0.3,
     transition_distance=2.0,
-    n_waves=6,
+    n_waves=10,
     wavelength_range=(1.0, 3.0),
 )
 
@@ -49,8 +47,7 @@ SLOPE_ENV_DATA = SlopeEnvironmentData(
     wall_height= 3.0,
     wall_thickness= 0.25,
     ground_thickness= 0.20,
-    end_distance= 1.0,
-    start_distance= 1.0,
+    start_pos=(-2.0, 0.0),
     friction= 1.0,
     lowest_ground_point= 0.0,
     buffer_space=0.5,
@@ -89,13 +86,13 @@ def main(args):
 
     if args.rough_env:
         env = create_environment(EnvironmentType.ROUGH, ROUGH_ENV_DATA, client, args.seed)
-        texture_id = p.loadTexture("checker_blue.png", physicsClientId=client)
-        p.changeVisualShape(env.ground, -1, textureUniqueId=texture_id, rgbaColor=[1.0, 1.0, 1.0, 1.0], physicsClientId=client)
     elif args.slope_env:
         env = create_environment(EnvironmentType.SLOPE, SLOPE_ENV_DATA, client, args.seed)
     else:
         env = create_environment(EnvironmentType.FLAT, FLAT_ENV_DATA, client, args.seed)
 
+    texture_id = p.loadTexture("checker_blue.png", physicsClientId=client)
+    p.changeVisualShape(env.ground, -1, textureUniqueId=texture_id, rgbaColor=[1.0, 1.0, 1.0, 1.0], physicsClientId=client)
     change_walls_opacity(env, 0.1, client)
 
     camera_index = 0

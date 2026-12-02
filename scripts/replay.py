@@ -8,7 +8,7 @@ from neat_walking_robot.environments import BaseEnvironment, create_environment
 from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import make_policy, run_episode, FITNESS, load_run_config
-
+from neat_walking_robot.neat_setup import load_neat_config
 
 def realtime(policy, delay):
     def wrapped(obs):
@@ -37,7 +37,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 def main(arguments):
     # read run's training configuration and best genome
     run_dir = PROJECT_ROOT / "results" / arguments.run_name
-    training_config, winner, neat_config = load_run_config(run_dir)
+    training_config, winner, neat_conf_path = load_run_config(run_dir)
+    neat_config = load_neat_config(neat_conf_path)
 
     # create ANN from best genome
     net = neat.nn.FeedForwardNetwork.create(winner, neat_config)

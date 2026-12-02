@@ -18,7 +18,7 @@ from neat_walking_robot.training import (
     save_training_config_to_json,
     save_training_config_to_pickle,
 )
-
+from neat_walking_robot.neat_setup import load_neat_config
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "configs"
@@ -64,13 +64,7 @@ def main(arguments):
 
 
     # neat_config
-    neat_config = neat.Config(
-        neat.DefaultGenome,
-        neat.DefaultReproduction,
-        neat.DefaultSpeciesSet,
-        neat.DefaultStagnation,
-        training_config.neat_config_path
-    )
+    neat_config = load_neat_config(training_config.neat_config_path)
 
     if arguments.pop_size is not None:
         neat_config.pop_size = arguments.pop_size

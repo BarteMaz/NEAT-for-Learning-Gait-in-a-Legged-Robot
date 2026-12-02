@@ -1,0 +1,37 @@
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+# Example: bumpy terrain on a smaller arena. 40 / 0.05 = 800 cells per side, i.e. 801 x 801 = 641 601
+# heights (2.6 MB): below the ~2.09 million points that fit through the GUI shared memory, so the run
+# can be replayed. track_length and track_width must be multiples of cell_size.
+environment:
+  type: rough_environment
+  track_length: 40.0
+  track_width: 40.0
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5            # radius of the flat area around start_pos [m]
+  cell_size: 0.05
+  amplitude: 0.05              # highest bump / deepest hollow [m]
+  transition_distance: 1.0     # width of the ring blending the flat start area into the terrain [m]
+  n_waves: 10
+  wavelength_range: [0.5, 3.0] # shortest wave at least 4 cells
+
+robot:
+  spec: a1
+  overrides: {}
+
+episode:
+  episode_time: 20.0
+  k: 8
+  end_on_body_contact: true   # false: only the trunk tilt (fall_threshold) ends the episode as a fall
+
+fitness:
+  function: distance
+  params: {goal_bonus: 2.0, penalty: 1.0}

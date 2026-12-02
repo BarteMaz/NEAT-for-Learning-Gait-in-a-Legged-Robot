@@ -2,7 +2,9 @@
 
 Layout along x: flat start platform at z = 0, ramp rising at `incline`,
 flat end platform (plateau) at the top. The platforms are
-start_distance + buffer_space and end_distance + buffer_space long.
+START_DISTANCE + buffer_space and END_DISTANCE + buffer_space long, where START_DISTANCE and
+END_DISTANCE are module constants of slope.py (since 2026-12-02; the ramp is archived, the
+square arena does not use it).
 """
 
 import math
@@ -11,7 +13,7 @@ import numpy as np
 import pybullet as p
 import pytest
 
-from neat_walking_robot.environments.slope import SlopeEnvironment
+from neat_walking_robot.environments.slope import END_DISTANCE, START_DISTANCE, SlopeEnvironment
 
 # Ray casts against a rotated box are accurate to about 1 mm (measured: up to 0.9 mm
 # on a plain 10 deg ramp). A real construction error, e.g. ground_thickness not
@@ -22,7 +24,7 @@ RAY_TOL = 2e-3
 def _ramp_span(params) -> float:
     """Horizontal length of the ramp."""
     return params.track_length - (
-        params.start_distance + params.end_distance + 2 * params.buffer_space
+        START_DISTANCE + END_DISTANCE + 2 * params.buffer_space
     )
 
 
@@ -76,7 +78,7 @@ def test_start_platform_is_level_at_zero(env_and_client, make_slope_params):
     params = make_slope_params()
     back = -params.track_length / 2
     for x in np.linspace(
-        back + 0.05, back + params.start_distance + params.buffer_space, 6
+        back + 0.05, back + START_DISTANCE + params.buffer_space, 6
     ):
         assert env.get_ground_level(x, 0.0) == pytest.approx(0.0, abs=1e-9)
 
@@ -86,7 +88,7 @@ def test_plateau_height_matches_incline(env_and_client, make_slope_params):
     params = make_slope_params()
     front = params.track_length / 2
     for x in np.linspace(
-        front - params.end_distance - params.buffer_space, front - 0.05, 6
+        front - END_DISTANCE - params.buffer_space, front - 0.05, 6
     ):
         assert env.get_ground_level(x, 0.0) == pytest.approx(
             _expected_rise(params), abs=1e-9
@@ -97,7 +99,7 @@ def test_ramp_angle_matches_incline(env_and_client, make_slope_params):
     # measured on the physical surface, not on the analytic formula
     _env, client = env_and_client
     params = make_slope_params()
-    ramp_start = -params.track_length / 2 + params.start_distance + params.buffer_space
+    ramp_start = -params.track_length / 2 + START_DISTANCE + params.buffer_space
     xs = np.linspace(ramp_start + 0.3, ramp_start + _ramp_span(params) - 0.3, 20)
     z = _ray_surface(client, xs)
     measured = math.degrees(math.atan(np.polyfit(xs, z, 1)[0]))
@@ -155,3 +157,21 @@ def test_plateau_is_below_the_top_of_the_walls(env_and_client, make_slope_params
     params = make_slope_params()
     _, wall_top = p.getAABB(env.wall_front, physicsClientId=client)
     assert wall_top[2] > _expected_rise(params)
+
+
+# --- archived track layout (2026-12-02) --------------------------------------------------
+
+
+def test_platform_distances_are_the_old_track_values():
+    # the ramp keeps the layout it had before start_distance and end_distance left BaseEnvironmentData
+    assert (START_DISTANCE, END_DISTANCE) == (1.0, 1.0)
+
+
+def test_robot_can_start_on_the_start_platform(make_slope_params, client):
+    # the default start (0, 0) is in the middle of the ramp; for a presentation the start is set
+    # on the platform, START_DISTANCE from the back wall, and lands on level ground at z = 0
+    params = make_slope_params()
+    x_platform = -params.track_length / 2 + START_DISTANCE
+    env = SlopeEnvironment(make_slope_params(start_pos=(x_platform, 0.0)), client, seed=0)
+    x, y, z = env.get_starting_pos()
+    assert (x, y, z) == pytest.approx((x_platform, 0.0, 0.0))

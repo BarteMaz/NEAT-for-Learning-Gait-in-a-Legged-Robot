@@ -8,6 +8,8 @@ import dataclasses
 
 import pytest
 
+from neat_walking_robot.environments.base import BaseEnvironmentData
+
 # --- BaseEnvironmentData -----------------------------------------------------
 
 
@@ -39,23 +41,45 @@ def test_non_positive_dimensions_are_rejected(make_base_params, field, value):
         make_base_params(**{field: value})
 
 
-def test_start_beyond_goal_is_rejected(make_base_params):
-    # start x = -3 + 4 = 1, goal x = 3 - 4 = -1: the goal would be behind the robot
+# --- start_pos (agreed 2026-12-02) ---------------------------------------------------
+# The arena spans x in [-track_length / 2, track_length / 2] and y in [-track_width / 2, track_width / 2]
+# (centred at the origin). The start must keep buffer_space from every wall, so for BASE_PARAMS
+# (6 x 2 m, buffer 0.5 m) the allowed start is |x| <= 2.5 and |y| <= 0.5.
+
+
+def test_start_defaults_to_the_centre(make_base_params):
+    assert tuple(make_base_params().start_pos) == (0, 0)
+
+
+def test_old_track_fields_are_gone():
+    fields = {f.name for f in dataclasses.fields(BaseEnvironmentData)}
+    assert "start_distance" not in fields and "end_distance" not in fields
+
+
+@pytest.mark.parametrize("start", [(2.4, 0.0), (-2.4, 0.0), (0.0, 0.4), (0.0, -0.4), (2.4, -0.4)])
+def test_start_inside_the_arena_is_accepted(make_base_params, start):
+    assert tuple(make_base_params(start_pos=start).start_pos) == start
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        (2.6, 0.0), (-2.6, 0.0),  # closer than buffer_space to the front / back wall
+        (0.0, 0.6), (0.0, -0.6),  # closer than buffer_space to a side wall
+        (3.5, 0.0), (-3.5, 0.0),  # behind the front / back wall
+        (5.0, 0.0), (0.0, 1.2),   # inside the old (full-length) range, but outside the arena
+    ],
+)
+def test_start_outside_the_arena_is_rejected(make_base_params, start):
     with pytest.raises(ValueError):
-        make_base_params(start_distance=4.0, end_distance=4.0)
+        make_base_params(start_pos=start)
 
 
-def test_start_must_be_strictly_before_goal(make_base_params):
-    # start x = -3 + 3 = 0 and goal x = 3 - 3 = 0: zero distance to walk
+def test_start_range_follows_buffer_space(make_base_params):
+    # with buffer_space 1.0 the allowed |x| shrinks to 3 - 1 = 2 (track 4 m wide, so y = 0 is far from the limit)
+    make_base_params(start_pos=(1.9, 0.0), buffer_space=1.0, track_width=4.0)
     with pytest.raises(ValueError):
-        make_base_params(start_distance=3.0, end_distance=3.0)
-
-
-def test_start_and_goal_positions_follow_from_distances(make_base_params):
-    params = make_base_params(start_distance=1.5, end_distance=0.5)
-    start_x = -params.track_length / 2 + params.start_distance
-    goal_x = params.track_length / 2 - params.end_distance
-    assert start_x < goal_x
+        make_base_params(start_pos=(2.1, 0.0), buffer_space=1.0, track_width=4.0)
 
 
 # --- RoughEnvironmentData -----------------------------------------------------

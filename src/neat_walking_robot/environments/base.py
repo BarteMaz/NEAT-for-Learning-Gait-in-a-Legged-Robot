@@ -12,18 +12,17 @@ class BaseEnvironmentData:
     wall_height: float
     wall_thickness: float
     ground_thickness: float
-    end_distance: float
-    start_distance: float
     friction: float
+    start_pos: tuple[float, float] = (0, 0)
     lowest_ground_point: float = 0.0
     buffer_space: float = 0.5
 
     def __post_init__(self):
         # Check for negatives
-        if self.track_length <= 0:
-            raise ValueError("Track length must be greater than 0")
-        if self.track_width <= 0:
-            raise ValueError("Track width must be greater than 0")
+        if self.track_length <= self.buffer_space:
+            raise ValueError(f"Track length must be greater than {self.buffer_space}")
+        if self.track_width <= self.buffer_space:
+            raise ValueError(f"Track width must be greater than {self.buffer_space}")
         if self.wall_height <= 0:
             raise ValueError("Wall height must be greater than 0")
         if self.wall_thickness <= 0:
@@ -33,11 +32,13 @@ class BaseEnvironmentData:
         if self.ground_thickness <= 0:
             raise ValueError("Ground height must be greater than 0")
         # Check for contradictions
-        if self.end_distance + self.start_distance >= self.track_length:
-            raise ValueError(f"The sum of start and end distance ({self.end_distance + self.start_distance}) must be less than the track length")
-        if self.start_distance < 0.5 or self.end_distance < 0.5:
-            raise ValueError("The start and end distance must be more or equal to 0.5")
-
+        x_start, y_start = self.start_pos
+        if x_start < -(self.track_length / 2 - self.buffer_space) or x_start > (self.track_length / 2 - self.buffer_space):
+            x_range = f"(-{self.track_length / 2 - self.buffer_space}, {self.track_length / 2 - self.buffer_space})"
+            raise ValueError(f"Coordinate x ({x_start}) of start_pos must be within range: {x_range}")
+        if y_start < -(self.track_width / 2 - self.buffer_space) or y_start > (self.track_width / 2 - self.buffer_space):
+            y_range = f"(-{self.track_width / 2 - self.buffer_space}, {self.track_width / 2 - self.buffer_space})"
+            raise ValueError(f"Coordinate y ({y_start}) of start_pos must be within range: {y_range}")
 
 ParamsT = TypeVar("ParamsT", bound=BaseEnvironmentData)
 
@@ -49,7 +50,7 @@ class BaseEnvironment(ABC, Generic[ParamsT]):
         self.client = client
         self.wall_left, self.wall_right = self.build_side_walls()
         self.wall_front, self.wall_back = self.build_front_and_back_wall()
-        self.line = None
+        self.ground = None
 
     def build_static_box(self, dimensions, position, color):
         collision = p.createCollisionShape(
@@ -107,22 +108,8 @@ class BaseEnvironment(ABC, Generic[ParamsT]):
 
         return wall_front, wall_back
 
-    def show_goal_line(self):
-        self.line = p.addUserDebugLine(
-            lineFromXYZ=[self.params.track_length / 2 - self.params.end_distance, -self.params.track_width / 2,
-                         self.get_ground_level(self.params.track_length / 2 - self.params.end_distance,
-                                               -self.params.track_width / 2) + 1],
-            lineToXYZ=[self.params.track_length / 2 - self.params.end_distance, self.params.track_width / 2,
-                       self.get_ground_level(self.params.track_length / 2 - self.params.end_distance,
-                                             -self.params.track_width / 2) + 1],
-            lineColorRGB=[0, 1, 0],
-            physicsClientId=self.client
-        )
-
-
     def get_starting_pos(self):
-        return [-(self.params.track_length / 2 - self.params.start_distance), 0.0,
-                self.get_ground_level(-(self.params.track_length / 2 - self.params.start_distance), 0.0)]
+        return [self.params.start_pos[0], self.params.start_pos[1], self.get_ground_level(self.params.start_pos[0], self.params.start_pos[1])]
 
     @abstractmethod
     def build_ground(self) -> int: ...

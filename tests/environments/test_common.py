@@ -4,6 +4,8 @@ Each test runs once per environment class, so a new environment (e.g. the ramp)
 only needs to be added to ENVIRONMENTS to get the same checks.
 """
 
+import dataclasses
+
 import pybullet as p
 import pytest
 
@@ -25,13 +27,14 @@ ENVIRONMENTS = [
 def build(request):
     """Returns (build_function, params) for one environment class.
 
-    build_function(client, seed=0) creates the environment in the given server.
+    build_function(client, seed=0, **overrides) creates the environment in the given server;
+    overrides replace single fields of the params (dataclasses.replace, so they are validated).
     """
     env_class, params_fixture = request.param
     params = request.getfixturevalue(params_fixture)()
 
-    def build_function(client: int, seed: int = 0):
-        return env_class(params, client, seed)
+    def build_function(client: int, seed: int = 0, **overrides):
+        return env_class(dataclasses.replace(params, **overrides), client, seed)
 
     return build_function, params
 
@@ -144,25 +147,43 @@ def test_ground_lies_between_wall_bottom_and_top(build, client):
     assert wall_lower[2] <= ground_upper[2] <= wall_upper[2]
 
 
-# --- Start pose and goal ------------------------------------------------------------
+# --- Start pose (agreed 2026-12-02: explicit start_pos, no goal) ------------------------
 
 
 def test_start_position_matches_params(build, client):
+    """get_starting_pos() = [start_pos x, start_pos y, ground level under that point]."""
     build_env, params = build
     env = build_env(client)
     x, y, z = env.get_starting_pos()
-    assert x == pytest.approx(-params.track_length / 2 + params.start_distance)
-    assert y == pytest.approx(0.0)
+    assert x == pytest.approx(params.start_pos[0])
+    assert y == pytest.approx(params.start_pos[1])
     assert z == pytest.approx(env.get_ground_level(x, y), abs=1e-6)
 
 
-def test_start_is_inside_the_track_and_before_the_goal(build, client):
+@pytest.mark.parametrize("start", [(1.5, -0.3), (-2.0, 0.4)])
+def test_start_position_follows_a_non_default_start(build, client, start):
+    """x and y come from their own coordinates (x != y and both non-zero on purpose)."""
+    build_env, _ = build
+    env = build_env(client, start_pos=start)
+    x, y, z = env.get_starting_pos()
+    assert (x, y) == pytest.approx(start)
+    assert z == pytest.approx(env.get_ground_level(x, y), abs=1e-6)
+
+
+def test_start_is_inside_the_track(build, client):
     build_env, params = build
     env = build_env(client)
     x, y, _ = env.get_starting_pos()
-    goal_x = params.track_length / 2 - params.end_distance
-    assert -params.track_length / 2 < x < goal_x
+    assert -params.track_length / 2 < x < params.track_length / 2
     assert -params.track_width / 2 < y < params.track_width / 2
+
+
+def test_there_is_no_goal_line(build, client):
+    """The goal line belonged to the track along x; the arena has no goal (2026-12-02)."""
+    build_env, _ = build
+    env = build_env(client)
+    assert not hasattr(env, "show_goal_line")
+    assert not hasattr(env, "line")
 
 
 def test_rebuilding_with_same_seed_gives_identical_world(build):

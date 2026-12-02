@@ -33,34 +33,90 @@ def test_terrain_heights_stay_within_amplitude(env_and_client, make_rough_params
 
 
 def test_terrain_is_not_flat(env_and_client):
+    # sampled beyond the start area (radius 0.5 m) and its transition ring (0.5 m)
     env, _ = env_and_client
-    xs = np.linspace(0.0, 2.5, 15)
+    xs = np.linspace(1.1, 2.9, 15)
     heights = _height_profile(env, xs, [0.0])
     assert heights.max() - heights.min() > 0.02
 
 
-def test_start_strip_is_flat(env_and_client, make_rough_params):
+# --- flat start area around start_pos (agreed 2026-12-02) ----------------------------
+# Disc of radius starting_area_radius = buffer_space around start_pos at height 0, then a ring of
+# width transition_distance blending into the terrain with smoothstep, untouched terrain beyond.
+
+START_POSITIONS = [(0.0, 0.0), (1.5, -0.3), (-2.0, 0.4)]
+
+
+@pytest.mark.parametrize("buffer_space", [0.5, 0.3])
+def test_starting_area_radius_is_buffer_space(make_rough_params, client, buffer_space):
+    env = RoughEnvironment(make_rough_params(buffer_space=buffer_space), client, seed=0)
+    assert env.starting_area_radius == buffer_space
+
+
+@pytest.mark.parametrize("start", START_POSITIONS)
+def test_start_area_is_flat(make_rough_params, client, start):
     # the robot must start on level ground, otherwise it is tilted before it moves
-    env, _ = env_and_client
-    params = make_rough_params()
-    back = -params.track_length / 2
-    xs = np.linspace(back + 0.1, back + params.start_distance, 8)
-    ys = np.linspace(-params.track_width / 2 + 0.1, params.track_width / 2 - 0.1, 5)
-    assert np.abs(_height_profile(env, xs, ys)).max() < 1e-3
+    params = make_rough_params(start_pos=start)
+    env = RoughEnvironment(params, client, seed=0)
+    radius = params.buffer_space - params.cell_size  # inner disc, away from interpolation at the edge
+    angles = np.linspace(0, 2 * np.pi, 12, endpoint=False)
+    points = [start] + [
+        (start[0] + r * np.cos(a), start[1] + r * np.sin(a)) for r in (radius / 2, radius) for a in angles
+    ]
+    heights = [env.get_ground_level(x, y) for x, y in points]
+    assert np.abs(heights).max() < 1e-3
 
 
-def test_transition_from_start_strip_has_no_step(env_and_client, make_rough_params):
-    # neighbouring samples across the transition never jump by more than the steepest allowed slope
+@pytest.mark.parametrize("start", START_POSITIONS)
+def test_flattening_depends_only_on_the_distance_from_the_start(make_rough_params, client, start):
+    """flatten_starting_space on a terrain of ones: 0 inside the radius, 1 beyond the transition
+    ring, in between a value in (0, 1) that grows with the distance from start_pos (smoothstep)."""
+    params = make_rough_params(start_pos=start)
+    env = RoughEnvironment(params, client, seed=0)
+    X, Y = env.make_grid()
+    flat = env.flatten_starting_space(np.ones_like(X), X, Y)
+    r = np.hypot(X - start[0], Y - start[1])
+    inner = env.starting_area_radius
+    outer = inner + params.transition_distance
+
+    assert np.all(flat[r <= inner] == 0.0)
+    assert np.all(flat[r >= outer] == 1.0)
+    ring = (r > inner + 1e-9) & (r < outer - 1e-9)
+    assert ring.any()
+    assert np.all((flat[ring] > 0.0) & (flat[ring] < 1.0))
+    order = np.argsort(r[ring])
+    assert np.all(np.diff(flat[ring][order]) >= -1e-12)  # non-decreasing with the distance
+    t = (r[ring] - inner) / params.transition_distance
+    np.testing.assert_allclose(flat[ring], t * t * (3 - 2 * t), atol=1e-12)
+
+
+def test_flattening_keeps_the_terrain_beyond_the_ring(env_and_client, make_rough_params):
+    # an arbitrary terrain stays unchanged far from the start and is scaled, not replaced, in the ring
     env, _ = env_and_client
     params = make_rough_params()
-    back = -params.track_length / 2
+    X, Y = env.make_grid()
+    terrain = np.sin(3 * X) * np.cos(2 * Y)
+    flat = env.flatten_starting_space(terrain, X, Y)
+    r = np.hypot(X - params.start_pos[0], Y - params.start_pos[1])
+    far = r >= params.buffer_space + params.transition_distance
+    np.testing.assert_array_equal(flat[far], terrain[far])
+    ring = (r > params.buffer_space) & ~far
+    assert np.all(np.abs(flat[ring]) <= np.abs(terrain[ring]) + 1e-12)
+
+
+@pytest.mark.parametrize("direction", [(1.0, 0.0), (0.0, 1.0), (-0.6, -0.8)])
+def test_transition_from_start_area_has_no_step(env_and_client, make_rough_params, direction):
+    # going outwards from the start in any direction, neighbouring samples never jump by more
+    # than the steepest slope of the terrain
+    env, _ = env_and_client
+    params = make_rough_params()
     step = params.cell_size
-    xs = np.arange(
-        back + params.start_distance,
-        back + params.start_distance + 1.5 + params.transition_distance,
-        step,
-    )
-    profile = _height_profile(env, xs, [0.0])[:, 0]
+    # up to 0.95 m: the whole flat disc and almost the whole ring, still inside the 2 m wide terrain
+    distances = np.arange(0.0, 0.95 + 1e-9, step)
+    profile = np.array([
+        env.get_ground_level(params.start_pos[0] + d * direction[0], params.start_pos[1] + d * direction[1])
+        for d in distances
+    ])
     max_jump = np.abs(np.diff(profile)).max()
     assert max_jump <= np.tan(np.radians(env.max_slope_deg)) * step + 1e-6
 

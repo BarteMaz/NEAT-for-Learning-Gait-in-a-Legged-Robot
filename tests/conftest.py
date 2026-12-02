@@ -48,8 +48,7 @@ BASE_PARAMS = {
     "wall_thickness": 0.15,  # deliberately different from ground_thickness
     "ground_thickness": 0.2,
     "friction": 0.8,
-    "start_distance": 1.0,
-    "end_distance": 1.0,
+    # start_pos left at its default (0, 0): the centre of the arena (agreed 2026-12-02)
 }
 
 ROUGH_PARAMS = {
@@ -62,12 +61,15 @@ ROUGH_PARAMS = {
     "wavelength_range": (0.5, 2.0),
 }
 
-# With these values the ramp spans 6 - (1 + 1 + 2 * 0.5) = 3 m horizontally
-# and rises tan(15 deg) * 3 = 0.80 m, so the walls must be taller than in BASE_PARAMS.
+# The platforms are START_DISTANCE + buffer_space = 1.5 m long (module constants of slope.py),
+# so the ramp spans 6 - (1 + 1 + 2 * 0.5) = 3 m horizontally and rises tan(15 deg) * 3 = 0.80 m;
+# the walls must be taller than in BASE_PARAMS. The default start (0, 0) would be in the middle of
+# the ramp, so the robot starts on the start platform, 1 m from the back wall, as before 2026-12-02.
 SLOPE_PARAMS = {
     **BASE_PARAMS,
     "wall_height": 2.0,
     "incline": 15.0,
+    "start_pos": (-2.0, 0.0),
 }
 
 

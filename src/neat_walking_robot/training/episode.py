@@ -20,6 +20,7 @@ class EndReason(Enum):
 class EpisodeParams:
     episode_time: float
     k: int
+    end_on_body_contact: bool = True
     def __post_init__(self):
         if self.episode_time <= 0:
             raise ValueError("Episode time must be greater than 0")
@@ -38,7 +39,7 @@ class EpisodeMetrics:
     duration: float
 
 
-def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams, end_on_body_contact: bool = True) -> EpisodeMetrics:
+def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams) -> EpisodeMetrics:
     # prep variables
     action_number = round(params.episode_time / (params.k * dt))
     client_id = robot.client_id
@@ -113,7 +114,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         if flag_wall_contact:
             break
 
-        if end_on_body_contact:
+        if params.end_on_body_contact:
             ground_contacts = p.getContactPoints(bodyA=robot.robot_id, bodyB=env.ground, physicsClientId=client_id)
             for contact_point in ground_contacts:
                 if contact_point[3] not in toes_links_id:

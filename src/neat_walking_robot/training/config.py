@@ -2,7 +2,7 @@ import json
 import pickle
 import neat
 import numpy as np
-from dataclasses import asdict, dataclass, replace
+from dataclasses import MISSING, asdict, dataclass, fields, replace
 from enum import Enum
 from pathlib import Path
 
@@ -39,15 +39,49 @@ def calculate_stride_params(height: float, velocity: float, gravity: float) -> t
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ROBOT_SPECS: dict[str, RobotSpec] = {"a1": A1_ROBOT_SPEC}
-SECTIONS = {"simulation", "environment", "gait_scale", "robot", "episode", "fitness"}
+SECTIONS = {"simulation", "environment", "robot", "episode", "fitness"}
+
 
 def _check_keys(name: str, section: dict, allowed: set[str]) -> None:
     unknown = set(section) - allowed
     if unknown:
         raise ValueError(f"Unknown keys in '{name}': {sorted(unknown)}; allowed: {sorted(allowed)}")
 
+
+def _check_required(name: str, section: dict, required: set[str]) -> None:
+    missing = required - set(section)
+    if missing:
+        raise ValueError(f"Missing keys in '{name}': {sorted(missing)}")
+
+
 def _lists_to_tuples(section: dict) -> dict:
     return {key: tuple(value) if isinstance(value, list) else value for key, value in section.items()}
+
+
+def _required_fields(data_type) -> set[str]:
+    """Fields of a dataclass without a default value."""
+    return {f.name for f in fields(data_type) if f.default is MISSING and f.default_factory is MISSING}
+
+
+def _load_environment(section: dict) -> tuple[EnvironmentType, BaseEnvironmentData]:
+    """Environment type and its parameters, all given directly in the file.
+
+    Keys of other environment types are ignored (e.g. terrain keys left in the file of a flat run);
+    a key that belongs to no environment type is a typo and fails; every field of the chosen type
+    without a default value must be present.
+    """
+    env = _lists_to_tuples(section)
+    _check_required("environment", env, {"type"})
+    env_type = EnvironmentType(env.pop("type"))
+    data_type = get_environment_data_type(env_type)
+
+    own_fields = {f.name for f in fields(data_type)}
+    any_type_fields = set().union(*({f.name for f in fields(get_environment_data_type(t))} for t in EnvironmentType))
+    _check_keys("environment", env, any_type_fields)
+    _check_required(f"environment ({env_type.value})", env, _required_fields(data_type))
+
+    env_data = data_type(**{key: value for key, value in env.items() if key in own_fields})
+    return env_type, env_data
 
 def load_training_config(path: Path, seed: int) -> TrainingConfig:
     with open(path, encoding="utf-8") as f:
@@ -66,23 +100,8 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
         num_solver_iterations=sim["num_solver_iterations"],
     )
 
-    # episode length and arena size from the gait scale
-    gait = raw["gait_scale"]
-    _check_keys("gait_scale", gait, {"hip_height", "target_speed", "n_cycles", "arena_margin"})
-    stride_duration, stride_length = calculate_stride_params(
-        gait["hip_height"], gait["target_speed"], -simulation_data.gravity[2])
-    half = gait["arena_margin"] * gait["n_cycles"] * stride_length
-
     # environment: the parameter class follows from the environment type
-    env = _lists_to_tuples(raw["environment"])
-    env_type = EnvironmentType(env.pop("type"))
-    env_data = get_environment_data_type(env_type)(
-        **env,
-        track_length=2 * half,
-        track_width=2 * half,
-        start_distance=half,
-        end_distance=1.0,
-    )
+    env_type, env_data = _load_environment(raw["environment"])
 
     # robot: base spec by name plus experiment overrides
     robot = raw["robot"]
@@ -90,8 +109,12 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     robot_spec = replace(ROBOT_SPECS[robot["spec"]], **_lists_to_tuples(robot.get("overrides") or {}))
 
     episode = raw["episode"]
-    _check_keys("episode", episode, {"k"})
-    episode_params = EpisodeParams(episode_time=gait["n_cycles"] * stride_duration, k=episode["k"])
+    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact"})
+    _check_required("episode", episode, {"episode_time", "k"})
+    # optional; a quoted "false" would be a non-empty string, i.e. true, so only a YAML bool is accepted
+    if "end_on_body_contact" in episode and not isinstance(episode["end_on_body_contact"], bool):
+        raise ValueError(f"'episode.end_on_body_contact' must be true or false, got {episode['end_on_body_contact']!r}")
+    episode_params = EpisodeParams(**episode)
 
     fitness = raw["fitness"]
     _check_keys("fitness", fitness, {"function", "params"})
@@ -145,11 +168,5 @@ def load_pickle(path: Path):
 def load_run_config(run_dir: Path):
     training_config: TrainingConfig = load_pickle(run_dir / "training_config.pkl")
     winner = load_pickle(run_dir / "winner.pkl")
-    neat_config = neat.Config(
-        neat.DefaultGenome,
-        neat.DefaultReproduction,
-        neat.DefaultSpeciesSet,
-        neat.DefaultStagnation,
-        run_dir / Path(training_config.neat_config_path).name
-    )
-    return training_config, winner, neat_config
+    neat_conf_path = run_dir / Path(training_config.neat_config_path).name
+    return training_config, winner, neat_conf_path

@@ -57,7 +57,7 @@ class RoughEnvironment(BaseEnvironment[RoughEnvironmentData]):
     def __init__(self, params: RoughEnvironmentData, client: int, seed: int):
         super().__init__(params, client, seed)
         self.rng = np.random.default_rng(seed)
-        self.flat_area = self.params.start_distance + self.params.buffer_space
+        self.starting_area_radius = self.params.buffer_space
         self.rows = int(np.round(self.params.track_length / self.params.cell_size)) + 1
         self.cols = int(np.round(self.params.track_width / self.params.cell_size)) + 1
         self.max_slope_deg = None
@@ -89,13 +89,17 @@ class RoughEnvironment(BaseEnvironment[RoughEnvironmentData]):
 
         return h * self.params.amplitude / np.abs(h).max()  # skalowanie: max |h| = amplitude
 
-    def flatten_left_strip(self, h, X, target=0.0):
-        s = X - X.min()
+    def flatten_starting_space(self, h, X, Y, target=0.0):
+        # distance of every grid point from the starting point
+        x_start, y_start = self.params.start_pos
+        r = np.hypot(X - x_start, Y - y_start)
         if self.params.transition_distance > 0:
-            t = np.clip((s - self.flat_area) / self.params.transition_distance, 0.0, 1.0)
-            b = smoothstep(t)  # 0 w pasie, 1 poza przejściem
+            # 0 inside the starting area, 1 beyond the transition ring
+            t = np.clip((r - self.starting_area_radius) / self.params.transition_distance, 0.0, 1.0)
+            b = smoothstep(t)
         else:
-            b = (s > self.flat_area).astype(float)  # bez przejścia: twardy uskok
+            # no transition: hard step at the edge of the starting area
+            b = (r > self.starting_area_radius).astype(float)
         return target * (1 - b) + h * b
 
     def count_max_slope_deg(self, h):
@@ -105,7 +109,7 @@ class RoughEnvironment(BaseEnvironment[RoughEnvironmentData]):
     def build_ground(self):
         x_dist, y_dist = self.make_grid()
         height_data_0 = self.generate_terrain(x_dist, y_dist)
-        height_data = self.flatten_left_strip(height_data_0, x_dist)
+        height_data = self.flatten_starting_space(height_data_0, x_dist, y_dist)
 
         self.max_slope_deg = self.count_max_slope_deg(height_data)
 

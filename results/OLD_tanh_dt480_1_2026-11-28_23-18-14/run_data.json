@@ -1,0 +1,12 @@
+{
+  "name": "tanh_dt480",
+  "generations": 100,
+  "num_workers": 12,
+  "pop_size": 100,
+  "runtime": 75.27830859999813,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "997d9ae815e5f6c1ace92f32c3c8c1db30ecf887",
+    "dirty": true
+  }
+}

@@ -5,6 +5,13 @@ import pybullet as p
 
 from neat_walking_robot.environments.base import BaseEnvironment, BaseEnvironmentData
 
+# Distances of the start and end platforms from the back and front walls [m].
+# The ramp environment is not used with the square arena (start in the centre);
+# these constants replace the fields removed from BaseEnvironmentData,
+# so the environment can still be built and shown.
+START_DISTANCE = 1.0
+END_DISTANCE = 1.0
+
 
 @dataclass(frozen=True, kw_only=True)
 class SlopeEnvironmentData(BaseEnvironmentData):
@@ -16,7 +23,7 @@ class SlopeEnvironmentData(BaseEnvironmentData):
             raise ValueError(f"Incline ({self.incline}) must be between 0 and 30 degree")
 
         max_ground_height = np.tan(np.deg2rad(self.incline)) * (self.track_length - (
-                    self.start_distance + self.end_distance + self.buffer_space * 2))
+                    START_DISTANCE + END_DISTANCE + self.buffer_space * 2))
         if self.wall_height <= max_ground_height:
             raise ValueError(
                 f"For SlopeEnvironment wall height ({self.wall_height}) must be larger then max ground height ({max_ground_height}) indicated by incline ({self.incline}) ")
@@ -28,17 +35,17 @@ class SlopeEnvironment(BaseEnvironment[SlopeEnvironmentData]):
         self.alpha = np.deg2rad(self.params.incline)
         # slope
         self.slope_bottom = self.params.track_length - (
-                    self.params.start_distance + self.params.end_distance + self.params.buffer_space * 2)
+                    START_DISTANCE + END_DISTANCE + self.params.buffer_space * 2)
         self.slope_length = self.slope_bottom / np.cos(self.alpha)
         self.slope_z = (self.slope_length / 2 + np.tan(self.alpha) * self.params.ground_thickness / 2) * np.sin(
             self.alpha) - self.params.ground_thickness / 2 / np.cos(self.alpha)
-        self.slope_x = -self.params.track_length / 2 + self.params.start_distance + self.params.buffer_space + (
+        self.slope_x = -self.params.track_length / 2 + START_DISTANCE + self.params.buffer_space + (
                     self.slope_length / 2 + np.tan(self.alpha) * self.params.ground_thickness / 2) * np.cos(self.alpha)
         # start platform
-        self.start_platform_length = self.params.start_distance + self.params.buffer_space
+        self.start_platform_length = START_DISTANCE + self.params.buffer_space
         self.start_platform_x = (-self.params.track_length + self.start_platform_length) / 2
         # end platform
-        self.end_platform_length = self.params.end_distance + self.params.buffer_space
+        self.end_platform_length = END_DISTANCE + self.params.buffer_space
         self.end_platform_x = (self.params.track_length - self.end_platform_length) / 2
         self.end_platform_z = np.tan(self.alpha) * self.slope_bottom - self.params.ground_thickness / 2
 
