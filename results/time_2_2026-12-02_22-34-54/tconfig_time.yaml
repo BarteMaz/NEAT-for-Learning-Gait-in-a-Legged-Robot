@@ -1,0 +1,29 @@
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: True
+
+fitness:
+  function: time
+  params: {goal_bonus: 2.0, penalty: 1.0}

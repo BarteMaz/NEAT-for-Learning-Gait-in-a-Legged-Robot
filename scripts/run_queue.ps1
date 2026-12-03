@@ -5,13 +5,12 @@
 # and restore it afterwards; check that Windows Update has no restart scheduled.
 
 $runs = @(
-    @{ name = "fixed_base"; config = "fixed_base.yaml" },
-    @{ name = "distance";   config = "tconfig_distance.yaml" },
-    @{ name = "time";       config = "tconfig_time.yaml" },
-    @{ name = "dist_time";  config = "tconfig_distance_and_time.yaml" }
+    @{ name = "F0";   config = "tconfig_F0.yaml" },
+    @{ name = "F1";   config = "tconfig_F1.yaml" },
+    @{ name = "F2";   config = "tconfig_F2.yaml" }
 )
-$seeds = @(1, 2)          # e.g. @(1, 2, 3) for several seeds per variant
-$neatConfig = "a1.ini"
+$seeds = @(1, 2, 3)          # e.g. @(1, 2, 3) for several seeds per variant
+$neatConfig = "a1_02.ini"
 $generations = 100
 $workers = 12
 

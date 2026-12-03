@@ -26,4 +26,4 @@ episode:
 
 fitness:
   function: toes_path
-  params: {goal_bonus: 2.0, penalty: 1.0}
+  params: {time_weight: 0.05}

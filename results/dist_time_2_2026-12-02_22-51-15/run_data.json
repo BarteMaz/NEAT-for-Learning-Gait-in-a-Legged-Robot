@@ -1,0 +1,12 @@
+{
+  "name": "dist_time",
+  "generations": 100,
+  "num_workers": 12,
+  "pop_size": 150,
+  "runtime": 1089.4975193999999,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "cfcc75a4dd5a999dc140a3e3970693f99ddcb076",
+    "dirty": true
+  }
+}

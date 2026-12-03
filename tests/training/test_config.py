@@ -1,7 +1,9 @@
 """Tests for the training configuration (training/config.py): loading from YAML.
 
 Contract (agreed 2026-11-28, changed 2026-12-02: the gait_scale section is gone, environment and
-episode are set directly in the file; configs/train_config.yaml is the default):
+episode are set directly in the file; configs/train_config.yaml is the default; changed 2026-12-03:
+the default file holds the settings of the 2026-12-02 distance runs, fitness params are only
+time_weight, every YAML in configs/ is checked, the F0/F1/F2 series files):
 - load_training_config(path, seed) builds TrainingConfig from a YAML file with the sections
   simulation, environment, robot, episode, fitness; an unknown or missing section, an unknown key
   and an invalid enum value fail with an error instead of being ignored,
@@ -14,12 +16,15 @@ episode are set directly in the file; configs/train_config.yaml is the default):
 - episode: episode_time and k, both required; end_on_body_contact optional (default true, as in
   EpisodeParams; 2026-12-02), and only a YAML bool is accepted (a quoted "false" would be truthy),
 - robot: a base spec by name plus overrides (lists become tuples),
-- configs/train_config.yaml keeps the values of the runs before 2026-12-02: square flat arena
-  203.08 m with the start in the centre, episode 67.69 s, 240 Hz physics, k = 4, A1 without
-  overrides, fitness `distance`,
+- configs/train_config.yaml holds the settings of the 2026-12-02 `distance` runs (commit 1a05e35):
+  square flat arena 200 m with the start in the centre, episode 30 s, 480 Hz physics, k = 8, A1
+  without overrides, fitness `distance`, end_on_body_contact false (crawling allowed),
+- fitness params: the file gives time_weight; the removed goal_bonus / penalty fail,
+- the series of 2026-12-03 (tconfig_F0/F1/F2.yaml) differ only in fitness.function
+  (distance, distance_x_survival, distance_plus_time); all end on body contact, time_weight 0.05,
 - calculate_stride_params(h, v, g) stays as a helper for choosing episode_time and arena size
   (Alexander 1976): stride_length = 2.3 * h * Fr**0.3, Fr = v**2 / (g * h), duration = length / v,
-- every training YAML in configs/ loads, and a rough terrain in it fits through the GUI shared
+- every YAML in configs/ loads (not only train_config*.yaml), and a rough terrain in it fits through the GUI shared
   memory (at most 8 MiB of float32 heights), so its runs can be replayed.
 """
 
@@ -43,7 +48,7 @@ from neat_walking_robot.training.fitness import FitnessFunction
 G = 9.81
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_YAML = REPO_ROOT / "configs" / "train_config.yaml"
-TRAINING_YAMLS = sorted((REPO_ROOT / "configs").glob("train_config*.yaml"))
+TRAINING_YAMLS = sorted((REPO_ROOT / "configs").glob("*.yaml"))
 SECTIONS = ["simulation", "environment", "robot", "episode", "fitness"]
 GUI_SHARED_MEMORY = 8 * 1024 * 1024  # bytes; limit of PyBullet GUI uploads (measured 2026-12-02)
 
@@ -112,35 +117,34 @@ def test_default_file_has_no_gait_scale_and_sets_episode_and_arena_directly():
 
 def test_default_file_holds_the_agreed_values():
     raw = default_raw()
-    assert raw["simulation"]["physics_frequency"] == 240
-    assert raw["episode"]["k"] == 4
+    assert raw["simulation"]["physics_frequency"] == 480
+    assert raw["episode"]["k"] == 8
     assert raw["environment"]["type"] == EnvironmentType.FLAT.value
     assert raw["robot"]["spec"] == "a1" and not raw["robot"].get("overrides")
     assert raw["fitness"]["function"] == FitnessFunction.DISTANCE.value
 
 
 def test_default_config_builds_the_agreed_training(default):
-    assert default.simulation_data.dt == pytest.approx(1 / 240)
+    assert default.simulation_data.dt == pytest.approx(1 / 480)
     assert default.simulation_data.gravity == (0.0, 0.0, -9.81)
     assert default.env_type == EnvironmentType.FLAT
     assert type(default.env_data) is BaseEnvironmentData
     assert default.robot_spec == A1_ROBOT_SPEC
-    assert default.episode_params.k == 4
+    assert default.episode_params.k == 8
     assert default.fitness_function == FitnessFunction.DISTANCE
     assert default.seed == 0
 
 
-def test_default_keeps_the_episode_and_arena_of_the_earlier_runs(default):
-    """Same numbers as the gait scale gave (100 strides at 0.5 m/s, margin 3), so old and new runs compare."""
-    duration, length = cfg.calculate_stride_params(0.312, 0.5, G)
-    assert default.episode_params.episode_time == pytest.approx(100 * duration, rel=1e-12)
-    assert default.env_data.track_length == pytest.approx(2 * 3 * 100 * length, rel=1e-12)
-    assert default.env_data.track_width == pytest.approx(default.env_data.track_length, rel=1e-12)
+def test_default_keeps_the_episode_and_arena_of_the_2026_12_02_runs(default):
+    """30 s in a square 200 m arena with the start in the centre (the distance runs of 2026-12-02)."""
+    assert default.episode_params.episode_time == pytest.approx(30.0)
+    assert default.env_data.track_length == pytest.approx(200.0)
+    assert default.env_data.track_width == pytest.approx(default.env_data.track_length)
     assert tuple(default.env_data.start_pos) == (0, 0)
 
 
 def test_built_arena_puts_the_robot_in_the_centre_and_every_wall_at_half_the_side(client, default):
-    """Built for real: the robot stands at (0, 0) and the inner face of each wall is 101.54 m away."""
+    """Built for real: the robot stands at (0, 0) and the inner face of each wall is 100 m away."""
     prepare_simulation(default.simulation_data, client)
     env = create_environment(default.env_type, default.env_data, client, default.seed)
     robot = Robot(default.robot_spec, env.get_starting_pos(), client)
@@ -149,7 +153,7 @@ def test_built_arena_puts_the_robot_in_the_centre_and_every_wall_at_half_the_sid
     assert robot.get_toes_contact_points() == dict.fromkeys(A1_ROBOT_SPEC.toes_links_names, 1)
 
     half = default.env_data.track_length / 2
-    assert half == pytest.approx(101.54, abs=0.01)
+    assert half == pytest.approx(100.0, abs=0.01)
     faces = {
         "front": p.getAABB(env.wall_front, physicsClientId=client)[0][0],
         "back": -p.getAABB(env.wall_back, physicsClientId=client)[1][0],
@@ -300,8 +304,9 @@ def test_environment_without_type_fails(load_modified):
         load_modified(change)
 
 
-def test_default_keeps_the_body_contact_criterion(default):
-    assert default.episode_params.end_on_body_contact is True
+def test_default_has_no_body_contact_criterion(default):
+    """As in the 2026-12-02 distance runs; the F0/F1/F2 series turns it on in its own files."""
+    assert default.episode_params.end_on_body_contact is False
 
 
 @pytest.mark.parametrize("path", TRAINING_YAMLS, ids=lambda path: path.name)
@@ -363,9 +368,42 @@ def test_list_overrides_become_tuples(load_modified):
 
 def test_fitness_params_come_from_the_file(load_modified):
     def change(raw):
-        raw["fitness"]["params"] = {"goal_bonus": 0.5, "penalty": 3.0}
-    config = load_modified(change)
-    assert (config.fitness_params.goal_bonus, config.fitness_params.penalty) == (0.5, 3.0)
+        raw["fitness"]["params"] = {"time_weight": 0.2}
+    assert load_modified(change).fitness_params.time_weight == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("params", [{"goal_bonus": 2.0, "penalty": 1.0}, {"time_weight": 0.05, "penalty": 1.0}])
+def test_removed_fitness_params_fail(load_modified, params):
+    """An old file with goal_bonus / penalty must fail, not run with silently ignored keys."""
+    def change(raw):
+        raw["fitness"]["params"] = params
+    with pytest.raises((TypeError, ValueError)):
+        load_modified(change)
+
+
+SERIES = {"tconfig_F0.yaml": "distance", "tconfig_F1.yaml": "distance_x_survival",
+          "tconfig_F2.yaml": "distance_plus_time"}
+
+
+def _series_raw(name: str) -> dict:
+    with open(REPO_ROOT / "configs" / name, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+@pytest.mark.parametrize("name, function", SERIES.items())
+def test_series_file_uses_its_fitness_function_and_ends_on_body_contact(name, function):
+    config = cfg.load_training_config(REPO_ROOT / "configs" / name, seed=0)
+    assert config.fitness_function == FitnessFunction(function)
+    assert config.episode_params.end_on_body_contact is True
+    assert config.fitness_params.time_weight == pytest.approx(0.05)
+
+
+def test_series_files_differ_only_in_the_fitness_function():
+    """One change at a time: environment, robot, simulation and episode are the same in F0, F1, F2."""
+    raws = [_series_raw(name) for name in SERIES]
+    for raw in raws:
+        raw["fitness"].pop("function")
+    assert raws[0] == raws[1] == raws[2]
 
 
 # --- errors instead of silent mistakes ---------------------------------------------

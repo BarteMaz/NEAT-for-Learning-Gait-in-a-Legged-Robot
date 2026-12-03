@@ -1,6 +1,7 @@
 """Tests for the training script (scripts/train.py).
 
-Contract (agreed 2026-11-19 / 2026-11-21, configuration files 2026-11-28):
+Contract (agreed 2026-11-19 / 2026-11-21, configuration files 2026-11-28; 2026-12-03: the .ini uses the
+custom activation plain_tanh, so a saved run is reloaded with load_neat_config, as replay.py does):
 - every run writes into its own directory results/<name>_<seed>_<date-time>/ and never
   reuses an existing one,
 - --train_config and --neat_config take file names; the files are read from CONFIG_PATH
@@ -23,6 +24,7 @@ episode_time lowered to 1.35 s) and configs/a1.ini, so the tests stay fast.
 
 import argparse
 import csv
+import re
 import importlib.util
 import json
 import multiprocessing as mp
@@ -36,6 +38,7 @@ import pybullet as p
 import pytest
 import yaml
 
+from neat_walking_robot.neat_setup import load_neat_config
 from neat_walking_robot.robot import A1_ROBOT_SPEC
 from neat_walking_robot.training.fitness import FitnessFunction
 
@@ -82,7 +85,10 @@ def write_config_dir(directory: Path) -> Path:
     raw["fitness"]["function"] = "toes_path"
     (directory / FIXED_BASE_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
     small = (REPO_ROOT / "configs" / NEAT_CONFIG).read_text()
-    (directory / "small.ini").write_text(small.replace("pop_size              = 100", "pop_size              = 6"))
+    # by key, not by the current value: a.ini with another pop_size must still give 6 here
+    small, replaced = re.subn(r"(?m)^pop_size\s*=.*$", "pop_size = 6", small)
+    assert replaced == 1
+    (directory / "small.ini").write_text(small)
     return directory
 
 
@@ -278,10 +284,7 @@ def test_saved_winner_reevaluates_to_its_saved_fitness(train, train_config):
     run_dir = run(train, generations=2, train_config=train_config)
     winner = load_pickle(run_dir / "winner.pkl")
     config = load_pickle(run_dir / "training_config.pkl")
-    neat_config = neat.Config(
-        neat.DefaultGenome, neat.DefaultReproduction, neat.DefaultSpeciesSet,
-        neat.DefaultStagnation, str(config.neat_config_path),
-    )
+    neat_config = load_neat_config(Path(config.neat_config_path))
     evaluation._worker.clear()
     evaluation.init_worker(config)
     try:

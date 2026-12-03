@@ -1,7 +1,11 @@
 """Tests for the NEAT evaluation layer (training/evaluation.py) and the A1 config file.
 
-Contract (agreed 2026-11-27; the phase inputs sin/cos were removed):
-- configs/a1.ini: 33 inputs (exactly the robot observation), 12 tanh outputs,
+Contract (agreed 2026-11-27; the phase inputs sin/cos were removed; changed 2026-12-03: plain_tanh,
+config loaded with load_neat_config, a1_02.ini for the F0/F1/F2 series):
+- configs/a1.ini: 33 inputs (exactly the robot observation), 12 outputs with `plain_tanh`
+  (math.tanh, without the 2.5 scaling of neat-python's built-in `tanh`); the file is loaded with
+  load_neat_config, which registers the custom activation (as train.py and replay.py do),
+- configs/a1_02.ini (the 2026-12-03 series) is a1.ini with pop_size 200 and nothing else changed,
 - make_policy(net) passes the observation to the network unchanged and returns its output,
 - init_worker builds its own DIRECT server from the TrainingConfig,
 - eval_genome is deterministic: the same genome gives the same fitness twice,
@@ -12,12 +16,16 @@ Contract (agreed 2026-11-27; the phase inputs sin/cos were removed):
 
 from pathlib import Path
 
+import configparser
+import math
+
 import neat
 import numpy as np
 import pybullet as p
 import pytest
 
 from neat_walking_robot.environments import BaseEnvironmentData, EnvironmentType
+from neat_walking_robot.neat_setup import load_neat_config
 from neat_walking_robot.robot import A1_ROBOT_SPEC
 from neat_walking_robot.simulation import SimulationData
 from neat_walking_robot.training import evaluation
@@ -37,7 +45,7 @@ TRAINING = evaluation.TrainingConfig(
     ),
     robot_spec=A1_ROBOT_SPEC,
     episode_params=EpisodeParams(episode_time=2.0, k=4),  # short: tests stay fast
-    fitness_params=FitnessParams(goal_bonus=2.0, penalty=1.0),
+    fitness_params=FitnessParams(time_weight=0.05),
     fitness_function=FitnessFunction.DISTANCE,
     neat_config_path=Path(CONFIG_PATH),
     seed=0,
@@ -46,8 +54,7 @@ TRAINING = evaluation.TrainingConfig(
 
 @pytest.fixture
 def neat_config() -> neat.Config:
-    return neat.Config(neat.DefaultGenome, neat.DefaultReproduction,
-                       neat.DefaultSpeciesSet, neat.DefaultStagnation, str(CONFIG_PATH))
+    return load_neat_config(Path(CONFIG_PATH))
 
 
 @pytest.fixture
@@ -85,10 +92,28 @@ def test_config_inputs_match_the_robot_observation(worker, neat_config):
     assert worker["robot"].get_observation().shape == (neat_config.genome_config.num_inputs,)
 
 
-def test_outputs_use_tanh(neat_config):
+def test_outputs_use_plain_tanh(neat_config):
     """tanh gives [-1, 1] with 0 = zero velocity; sigmoid would give [0, 1] with 0.5 at zero input."""
-    assert neat_config.genome_config.activation_default == "tanh"
-    assert neat_config.genome_config.activation_options == ["tanh"]
+    assert neat_config.genome_config.activation_default == "plain_tanh"
+    assert neat_config.genome_config.activation_options == ["plain_tanh"]
+
+
+@pytest.mark.parametrize("z", [-2.0, -0.3, 0.0, 0.4, 1.5])
+def test_plain_tanh_is_the_unscaled_tanh(neat_config, z):
+    """neat-python's own `tanh` is tanh(2.5 z): at z = 0.4 it would give 0.76 instead of 0.38."""
+    function = neat_config.genome_config.activation_defs.get("plain_tanh")
+    assert function(z) == pytest.approx(math.tanh(z))
+
+
+def test_series_config_differs_from_a1_only_in_the_population_size():
+    def sections(name):
+        parser = configparser.ConfigParser()
+        parser.read(Path("configs") / name, encoding="utf-8")
+        return {sec: dict(parser[sec]) for sec in parser.sections()}
+    base, series = sections("a1.ini"), sections("a1_02.ini")
+    assert int(series["NEAT"].pop("pop_size")) == 200
+    base["NEAT"].pop("pop_size")
+    assert series == base
 
 
 # --- make_policy --------------------------------------------------------------
