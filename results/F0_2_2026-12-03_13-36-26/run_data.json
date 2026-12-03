@@ -1,0 +1,12 @@
+{
+  "name": "F0",
+  "generations": 100,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 127.74162260000048,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "111bcd23257cf0f35141e20628023df1fd14d0ab",
+    "dirty": true
+  }
+}
