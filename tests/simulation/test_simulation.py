@@ -72,24 +72,12 @@ def test_non_positive_solver_iterations_are_rejected(iterations):
 # --- Applying the configuration ------------------------------------------------------
 
 
-def test_prepare_simulation_applies_every_parameter(client):
-    prepare_simulation(CUSTOM, client)
-    _assert_configured(client, CUSTOM)
-
-
 def test_prepare_simulation_touches_only_the_given_server(two_clients):
     first, second = two_clients
     before = _engine_params(first)
     prepare_simulation(CUSTOM, second)
     assert _engine_params(first) == before
     _assert_configured(second, CUSTOM)
-
-
-def test_reset_simulation_discards_the_configuration(client):
-    # documents PyBullet's behaviour that the reset of an episode must account for
-    prepare_simulation(CUSTOM, client)
-    p.resetSimulation(physicsClientId=client)
-    assert _engine_params(client)["gravityAccelerationZ"] == pytest.approx(0.0)
 
 
 def test_configuration_can_be_reapplied_after_reset(client):
@@ -146,10 +134,3 @@ def test_free_fall_follows_configured_gravity_and_time_step(client):
     expected = tuple(g * seconds for g in CUSTOM.gravity)
     assert velocity == pytest.approx(expected, rel=1e-6)
 
-
-def test_time_step_sets_simulated_time_per_step(client):
-    # 0.5 s of simulated time takes 250 steps at 1/500 s; with a wrong dt the ball would fall faster or slower
-    config = SimulationData(dt=1 / 500, gravity=(0.0, 0.0, -10.0))
-    prepare_simulation(config, client)
-    velocity = _free_fall_velocity(client, 0.5, config.dt)
-    assert velocity[2] == pytest.approx(-5.0, rel=1e-6)

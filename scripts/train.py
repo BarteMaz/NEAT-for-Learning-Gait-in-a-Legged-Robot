@@ -21,7 +21,8 @@ from neat_walking_robot.training import (
 from neat_walking_robot.neat_setup import load_neat_config
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_PATH = PROJECT_ROOT / "configs"
+NEAT_CONFIG_PATH = PROJECT_ROOT / "configs" / "neat"
+TRAIN_CONFIG_PATH = PROJECT_ROOT / "configs" / "train"
 RESULTS_PATH = PROJECT_ROOT / "results"
 
 
@@ -54,9 +55,9 @@ def main(arguments):
     results_path.mkdir(parents=True, exist_ok=False)
 
     # read config
-    shutil.copy2(CONFIG_PATH / arguments.neat_config, results_path)
-    shutil.copy2(CONFIG_PATH / arguments.train_config, results_path)
-    training_config = load_training_config(CONFIG_PATH / arguments.train_config, arguments.seed)
+    shutil.copy2(NEAT_CONFIG_PATH / arguments.neat_config, results_path)
+    shutil.copy2(TRAIN_CONFIG_PATH / arguments.train_config, results_path)
+    training_config = load_training_config(TRAIN_CONFIG_PATH / arguments.train_config, arguments.seed)
     training_config = replace(training_config, neat_config_path=results_path / arguments.neat_config)
 
     save_training_config_to_pickle(training_config, results_path)

@@ -1,6 +1,6 @@
 # Analiza konfiguracji NEAT po przebiegach z 25.11.2026
 
-Dokument podsumowuje, dlaczego wszystkie dotychczasowe przebiegi treningu (pierwszy przebieg z 21.11 i trzy przebiegi z 25.11) utknęły w stagnacji, i co w konfiguracji `configs/a1.ini` za to odpowiada. Wnioski opierają się na kodzie źródłowym neat-python 2.0.0 oraz na pomiarach na zapisanych przebiegach.
+Dokument podsumowuje, dlaczego wszystkie dotychczasowe przebiegi treningu (pierwszy przebieg z 21.11 i trzy przebiegi z 25.11) utknęły w stagnacji, i co w konfiguracji `../configs/neat/a1.ini` za to odpowiada. Wnioski opierają się na kodzie źródłowym neat-python 2.0.0 oraz na pomiarach na zapisanych przebiegach.
 
 ## 1. Skąd pochodzą dane
 

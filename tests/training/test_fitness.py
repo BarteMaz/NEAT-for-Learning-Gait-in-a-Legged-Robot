@@ -31,9 +31,9 @@ from neat_walking_robot.training.fitness import (
     FitnessParams,
     distance,
     distance_and_time,
-    episode_time,
-    distance_x_survival,
     distance_plus_time,
+    distance_x_survival,
+    episode_time,
     toes_total_path,
 )
 

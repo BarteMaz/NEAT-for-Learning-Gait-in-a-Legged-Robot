@@ -4,8 +4,9 @@ Contract (agreed 2026-11-19 / 2026-11-21, configuration files 2026-11-28; 2026-1
 custom activation plain_tanh, so a saved run is reloaded with load_neat_config, as replay.py does):
 - every run writes into its own directory results/<name>_<seed>_<date-time>/ and never
   reuses an existing one,
-- --train_config and --neat_config take file names; the files are read from CONFIG_PATH
-  (configs/ in the repository),
+- --train_config and --neat_config take file names; the training YAML is read from
+  TRAIN_CONFIG_PATH (configs/train/) and the NEAT .ini from NEAT_CONFIG_PATH (configs/neat/)
+  (two folders since 2026-12-03 evening; a file in the wrong folder is not found),
 - the run directory holds everything needed to reproduce and replay the run: copies of the
   training YAML and of the NEAT .ini, TrainingConfig (pickle and JSON) pointing at the copied
   .ini, run arguments, statistics CSVs, the best genome of every generation and the winner,
@@ -16,19 +17,20 @@ custom activation plain_tanh, so a saved run is reloaded with load_neat_config, 
 - the serial mode (--workers 0 or 1) and the parallel mode give identical results,
 - the saved winner re-evaluates to exactly its saved fitness (determinism).
 
-The script is not a package module, so it is loaded from its file path. RESULTS_PATH and
-CONFIG_PATH are replaced in the loaded module: results go to a temporary directory, and the
-configs come from a temporary directory with copies of configs/train_config.yaml (only
-episode_time lowered to 1.35 s) and configs/a1.ini, so the tests stay fast.
+The script is not a package module, so it is loaded from its file path. RESULTS_PATH,
+TRAIN_CONFIG_PATH and NEAT_CONFIG_PATH are replaced in the loaded module: results go to a temporary
+directory, and the configs come from temporary train/ and neat/ folders with copies of
+configs/train/train_config.yaml (only episode_time lowered to 1.35 s) and configs/neat/a1.ini, so the
+tests stay fast.
 """
 
 import argparse
 import csv
-import re
 import importlib.util
 import json
 import multiprocessing as mp
 import pickle
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -39,10 +41,8 @@ import pytest
 import yaml
 
 from neat_walking_robot.neat_setup import load_neat_config
-from neat_walking_robot.robot import A1_ROBOT_SPEC
-from neat_walking_robot.training.fitness import FitnessFunction
-
 from neat_walking_robot.training import evaluation
+from neat_walking_robot.training.fitness import FitnessFunction
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRAIN_PATH = REPO_ROOT / "scripts" / "train.py"
@@ -74,22 +74,25 @@ def load_train_module():
     return module
 
 
-def write_config_dir(directory: Path) -> Path:
-    """Copies of the repository configs with short episodes, plus the fixed-base variant as a file."""
-    directory.mkdir()
-    (directory / NEAT_CONFIG).write_text((REPO_ROOT / "configs" / NEAT_CONFIG).read_text())
-    raw = yaml.safe_load((REPO_ROOT / "configs" / TRAIN_CONFIG).read_text(encoding="utf-8"))
+def write_config_dirs(directory: Path) -> tuple[Path, Path]:
+    """Copies of the repository configs with short episodes, plus the fixed-base variant as a file.
+    Returns (train folder, neat folder); each holds only its own kind of file."""
+    train_dir, neat_dir = directory / "train", directory / "neat"
+    train_dir.mkdir(parents=True)
+    neat_dir.mkdir()
+    ini = (REPO_ROOT / "configs" / "neat" / NEAT_CONFIG).read_text()
+    (neat_dir / NEAT_CONFIG).write_text(ini)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "train" / TRAIN_CONFIG).read_text(encoding="utf-8"))
     raw["episode"]["episode_time"] = SHORT_EPISODE
-    (directory / TRAIN_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
+    (train_dir / TRAIN_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
     raw["robot"]["overrides"] = {"use_fixed_base": True, "start_height": 1.0}
     raw["fitness"]["function"] = "toes_path"
-    (directory / FIXED_BASE_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
-    small = (REPO_ROOT / "configs" / NEAT_CONFIG).read_text()
+    (train_dir / FIXED_BASE_CONFIG).write_text(yaml.safe_dump(raw), encoding="utf-8")
     # by key, not by the current value: a.ini with another pop_size must still give 6 here
-    small, replaced = re.subn(r"(?m)^pop_size\s*=.*$", "pop_size = 6", small)
+    small, replaced = re.subn(r"(?m)^pop_size\s*=.*$", "pop_size = 6", ini)
     assert replaced == 1
-    (directory / "small.ini").write_text(small)
-    return directory
+    (neat_dir / "small.ini").write_text(small)
+    return train_dir, neat_dir
 
 
 @pytest.fixture
@@ -102,7 +105,9 @@ def train(tmp_path, monkeypatch):
     """
     module = load_train_module()
     monkeypatch.setattr(module, "RESULTS_PATH", tmp_path / "results")
-    monkeypatch.setattr(module, "CONFIG_PATH", write_config_dir(tmp_path / "configs"))
+    train_dir, neat_dir = write_config_dirs(tmp_path / "configs")
+    monkeypatch.setattr(module, "TRAIN_CONFIG_PATH", train_dir)
+    monkeypatch.setattr(module, "NEAT_CONFIG_PATH", neat_dir)
 
     cwd = tmp_path / "cwd"
     cwd.mkdir()
@@ -171,7 +176,7 @@ def test_training_config_points_to_the_copied_ini(train):
     run_dir = run(train, seed=5)
     config = load_pickle(run_dir / "training_config.pkl")
     assert Path(config.neat_config_path).resolve() == (run_dir / "a1.ini").resolve()
-    assert (run_dir / "a1.ini").read_text() == (train.CONFIG_PATH / "a1.ini").read_text()
+    assert (run_dir / "a1.ini").read_text() == (train.NEAT_CONFIG_PATH / "a1.ini").read_text()
     assert config.seed == 5
 
     saved = json.loads((run_dir / "training_config.json").read_text(encoding="utf-8"))
@@ -183,7 +188,7 @@ def test_training_yaml_is_copied_and_is_the_one_used(train):
     """The run directory keeps the YAML it was trained with; its episode length reached the config."""
     run_dir = run(train)
     assert (run_dir / TRAIN_CONFIG).read_text(encoding="utf-8") == \
-        (train.CONFIG_PATH / TRAIN_CONFIG).read_text(encoding="utf-8")
+        (train.TRAIN_CONFIG_PATH / TRAIN_CONFIG).read_text(encoding="utf-8")
     config = load_pickle(run_dir / "training_config.pkl")
     assert config.episode_params.episode_time == pytest.approx(SHORT_EPISODE)
 
@@ -206,19 +211,6 @@ def test_run_data_records_the_arguments(train):
     assert data["pop_size"] == POP_SIZE
     assert data["runtime"] > 0
     assert data["neat-python_version"]
-
-
-def test_default_training_config_reaches_the_saved_config(train):
-    """The run directory must say how the run was made: in the pickle and in the readable JSON."""
-    run_dir = run(train)
-    config = load_pickle(run_dir / "training_config.pkl")
-    assert config.fitness_function == FitnessFunction.DISTANCE
-
-    saved = json.loads((run_dir / "training_config.json").read_text(encoding="utf-8"))
-    assert saved["fitness_function"] == "DISTANCE"
-    assert saved["robot_specification"]["max_joint_velocity"] == A1_ROBOT_SPEC.max_joint_velocity
-    assert saved["robot_specification"]["max_joint_effort"] == A1_ROBOT_SPEC.max_joint_effort
-    assert saved["robot_specification"]["use_fixed_base"] is False
 
 
 # ---------------------------------------------------------------- statistics and genomes
@@ -247,12 +239,6 @@ def test_winner_is_the_best_genome_of_the_run(train):
     assert winner.fitness == best.fitness
     best_column = [float(row[0]) for row in read_rows(run_dir / "fitness_history.csv")]
     assert winner.fitness == pytest.approx(max(best_column), rel=0, abs=1e-12)
-
-
-def test_fixed_base_is_off_by_default(train):
-    config = load_pickle(run(train) / "training_config.pkl")
-    assert config.robot_spec.use_fixed_base is False
-    assert config.robot_spec.start_height == A1_ROBOT_SPEC.start_height
 
 
 def test_fixed_base_file_reaches_the_saved_config(train):

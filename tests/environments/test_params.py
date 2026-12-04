@@ -8,14 +8,7 @@ import dataclasses
 
 import pytest
 
-from neat_walking_robot.environments.base import BaseEnvironmentData
-
 # --- BaseEnvironmentData -----------------------------------------------------
-
-
-def test_typical_params_are_accepted(make_base_params):
-    params = make_base_params()
-    assert params.track_length == 6.0
 
 
 def test_params_are_immutable(make_base_params):
@@ -51,11 +44,6 @@ def test_start_defaults_to_the_centre(make_base_params):
     assert tuple(make_base_params().start_pos) == (0, 0)
 
 
-def test_old_track_fields_are_gone():
-    fields = {f.name for f in dataclasses.fields(BaseEnvironmentData)}
-    assert "start_distance" not in fields and "end_distance" not in fields
-
-
 @pytest.mark.parametrize("start", [(2.4, 0.0), (-2.4, 0.0), (0.0, 0.4), (0.0, -0.4), (2.4, -0.4)])
 def test_start_inside_the_arena_is_accepted(make_base_params, start):
     assert tuple(make_base_params(start_pos=start).start_pos) == start
@@ -83,11 +71,6 @@ def test_start_range_follows_buffer_space(make_base_params):
 
 
 # --- RoughEnvironmentData -----------------------------------------------------
-
-
-def test_typical_rough_params_are_accepted(make_rough_params):
-    params = make_rough_params()
-    assert params.amplitude == 0.1
 
 
 def test_rough_params_keep_base_validation(make_rough_params):

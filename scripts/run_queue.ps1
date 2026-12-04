@@ -5,22 +5,24 @@
 # and restore it afterwards; check that Windows Update has no restart scheduled.
 
 $runs = @(
-    @{ name = "F0";   config = "tconfig_F0.yaml" },
-    @{ name = "F1";   config = "tconfig_F1.yaml" },
-    @{ name = "F2";   config = "tconfig_F2.yaml" }
+    @{ name = "U_t30"; config = "tconfig_F1.yaml"; neat = "U_t30.ini" },
+    @{ name = "U_t12"; config = "tconfig_F1.yaml"; neat = "U_t30.ini" },
+    @{ name = "PD25_t30"; config = "tconfig_F1.yaml"; neat = "PD25_t30.ini" },
+    @{ name = "PD25_t11"; config = "tconfig_F1.yaml"; neat = "PD25_t11.ini" },
+    @{ name = "FD_t30"; config = "tconfig_F1.yaml"; neat = "FD_t30.ini" },
+    @{ name = "FD_t11"; config = "tconfig_F1.yaml"; neat = "FD_t11.ini" },
 )
 $seeds = @(1, 2, 3)          # e.g. @(1, 2, 3) for several seeds per variant
-$neatConfig = "a1_02.ini"
 $generations = 100
 $workers = 12
 
 New-Item -ItemType Directory -Force -Path logs | Out-Null
 
-foreach ($run in $runs) {
-    foreach ($seed in $seeds) {
+foreach ($seed in $seeds) {
+    foreach ($run in $runs) {
         $log = "logs/$($run.name)_$seed.log"
         Write-Host "$(Get-Date -Format T)  start $($run.name), seed $seed"
-        uv run python scripts/train.py --train_config $run.config --neat_config $neatConfig `
+        uv run python scripts/train.py --train_config $run.config --neat_config $run.neat `
             --seed $seed --generations $generations --workers $workers --name $run.name *> $log
         if ($LASTEXITCODE -ne 0) { Write-Host "  FAILED (exit $LASTEXITCODE), see $log" }
         else { Write-Host "$(Get-Date -Format T)  done  $($run.name), seed $seed" }

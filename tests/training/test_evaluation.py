@@ -1,23 +1,25 @@
 """Tests for the NEAT evaluation layer (training/evaluation.py) and the A1 config file.
 
 Contract (agreed 2026-11-27; the phase inputs sin/cos were removed; changed 2026-12-03: plain_tanh,
-config loaded with load_neat_config, a1_02.ini for the F0/F1/F2 series):
-- configs/a1.ini: 33 inputs (exactly the robot observation), 12 outputs with `plain_tanh`
+config loaded with load_neat_config, a1_02.ini for the F0/F1/F2 series; NEAT configs in configs/neat/
+and the NEAT series files since 2026-12-03 evening):
+- configs/neat/a1.ini: 33 inputs (exactly the robot observation), 12 outputs (one per moving joint)
+  with `plain_tanh`
   (math.tanh, without the 2.5 scaling of neat-python's built-in `tanh`); the file is loaded with
   load_neat_config, which registers the custom activation (as train.py and replay.py do),
-- configs/a1_02.ini (the 2026-12-03 series) is a1.ini with pop_size 200 and nothing else changed,
+- configs/neat/a1_02.ini (the 2026-12-03 series) is a1.ini with pop_size 200 and nothing else changed,
+- the NEAT series files (plan of 2026-12-03, claude/seria_neat_F1_plan_0312.md) are a1_02.ini with
+  only initial_connection, enabled_mutate_rate and compatibility_threshold changed, to the planned values,
 - make_policy(net) passes the observation to the network unchanged and returns its output,
 - init_worker builds its own DIRECT server from the TrainingConfig,
-- eval_genome is deterministic: the same genome gives the same fitness twice,
+- eval_genome returns a finite float and is deterministic: the same genome gives the same fitness twice,
 - a network with all weights and biases 0 outputs 0, i.e. zero joint velocities, so the robot
-  stays where it is and scores about 0 (it sags slowly: about 1.5 cm in a 2 s episode),
-- configs/train_config.yaml (the default training config) uses FitnessFunction.DISTANCE.
+  stays where it is and scores about 0 (it sags slowly: about 1.5 cm in a 2 s episode).
 """
-
-from pathlib import Path
 
 import configparser
 import math
+from pathlib import Path
 
 import neat
 import numpy as np
@@ -29,11 +31,11 @@ from neat_walking_robot.neat_setup import load_neat_config
 from neat_walking_robot.robot import A1_ROBOT_SPEC
 from neat_walking_robot.simulation import SimulationData
 from neat_walking_robot.training import evaluation
-from neat_walking_robot.training.config import load_training_config
 from neat_walking_robot.training.episode import EpisodeParams
 from neat_walking_robot.training.fitness import FitnessFunction, FitnessParams
 
-CONFIG_PATH = "configs/a1.ini"
+NEAT_CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "neat"
+CONFIG_PATH = NEAT_CONFIGS / "a1.ini"
 OBS_LEN = 33
 
 TRAINING = evaluation.TrainingConfig(
@@ -83,13 +85,10 @@ def zero_genome(neat_config):
 
 # --- config file --------------------------------------------------------------
 
-def test_config_has_33_inputs_and_12_outputs(neat_config):
-    assert neat_config.genome_config.num_inputs == OBS_LEN
-    assert neat_config.genome_config.num_outputs == 12
-
-
-def test_config_inputs_match_the_robot_observation(worker, neat_config):
-    assert worker["robot"].get_observation().shape == (neat_config.genome_config.num_inputs,)
+def test_config_inputs_and_outputs_match_the_robot(worker, neat_config):
+    robot = worker["robot"]
+    assert robot.get_observation().shape == (neat_config.genome_config.num_inputs,)
+    assert neat_config.genome_config.num_outputs == len(robot.moving_joints)
 
 
 def test_outputs_use_plain_tanh(neat_config):
@@ -105,15 +104,48 @@ def test_plain_tanh_is_the_unscaled_tanh(neat_config, z):
     assert function(z) == pytest.approx(math.tanh(z))
 
 
-def test_series_config_differs_from_a1_only_in_the_population_size():
-    def sections(name):
-        parser = configparser.ConfigParser()
-        parser.read(Path("configs") / name, encoding="utf-8")
-        return {sec: dict(parser[sec]) for sec in parser.sections()}
-    base, series = sections("a1.ini"), sections("a1_02.ini")
+def _ini_sections(name: str) -> dict:
+    parser = configparser.ConfigParser()
+    assert parser.read(NEAT_CONFIGS / name, encoding="utf-8"), f"{name} not found in configs/neat/"
+    return {sec: dict(parser[sec]) for sec in parser.sections()}
+
+
+def test_a1_02_differs_from_a1_only_in_the_population_size():
+    base, series = _ini_sections("a1.ini"), _ini_sections("a1_02.ini")
     assert int(series["NEAT"].pop("pop_size")) == 200
     base["NEAT"].pop("pop_size")
     assert series == base
+
+
+# NEAT series on F1 (plan of 2026-12-03): (initial_connection, enabled_mutate_rate, compatibility_threshold)
+NEAT_SERIES = {
+    "U_t30.ini": ("unconnected", 0.0, 3.0),
+    "U_t12.ini": ("unconnected", 0.0, 1.2),
+    "FD_t30.ini": ("full_direct", 0.0, 3.0),
+    "FD_t11.ini": ("full_direct", 0.0, 1.1),
+    "PD25_t30.ini": ("partial_direct 0.25", 0.0, 3.0),
+    "PD25_t11.ini": ("partial_direct 0.25", 0.0, 1.1),
+}
+
+
+@pytest.mark.parametrize("name", NEAT_SERIES)
+def test_neat_series_file_changes_only_the_three_planned_keys(name):
+    base, series = _ini_sections("a1_02.ini"), _ini_sections(name)
+    initial, enabled_rate, threshold = NEAT_SERIES[name]
+    genome, species = series["DefaultGenome"], series["DefaultSpeciesSet"]
+    assert genome.pop("initial_connection") == initial
+    assert float(genome.pop("enabled_mutate_rate")) == enabled_rate
+    assert float(species.pop("compatibility_threshold")) == threshold
+    for key in ("initial_connection", "enabled_mutate_rate"):
+        base["DefaultGenome"].pop(key)
+    base["DefaultSpeciesSet"].pop("compatibility_threshold")
+    assert series == base
+
+
+@pytest.mark.parametrize("name", NEAT_SERIES)
+def test_neat_series_file_loads(name):
+    config = load_neat_config(NEAT_CONFIGS / name)
+    assert config.pop_size == 200
 
 
 # --- make_policy --------------------------------------------------------------
@@ -176,20 +208,10 @@ def test_network_gets_exactly_the_robot_observation(worker, neat_config, monkeyp
         assert given == list(obs)
 
 
-def test_default_training_config_uses_the_distance_fitness():
-    config = load_training_config(Path("configs/train_config.yaml"), seed=0)
-    assert config.fitness_function == FitnessFunction.DISTANCE
-
-
-def test_eval_genome_returns_a_finite_float(worker, neat_config):
-    fitness = evaluation.eval_genome(first_genome(neat_config), neat_config)
-    assert isinstance(fitness, float)
-    assert np.isfinite(fitness)
-
-
-def test_eval_genome_is_deterministic(worker, neat_config):
+def test_eval_genome_is_a_finite_float_and_deterministic(worker, neat_config):
     genome = first_genome(neat_config)
     first = evaluation.eval_genome(genome, neat_config)
+    assert isinstance(first, float) and np.isfinite(first)
     evaluation.eval_genome(zero_genome(neat_config), neat_config)
     assert evaluation.eval_genome(genome, neat_config) == first
 

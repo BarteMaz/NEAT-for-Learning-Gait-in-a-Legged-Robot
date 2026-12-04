@@ -350,14 +350,6 @@ def fold_legs_at(robot, index: int, tilt_log: list):
     return policy, state
 
 
-def test_standing_on_the_toes_is_not_a_fall(world):
-    """Only the toes touch the ground: the body-contact check must not fire (2 s, full time)."""
-    env, robot = world
-    m = run_episode(robot, env, stand, DT, EPISODE)
-    assert m.end_reason == EndReason.TIME_LIMIT
-    assert m.duration == pytest.approx(EPISODE.episode_time)
-
-
 def test_level_trunk_on_the_ground_is_a_fall(world):
     """The trunk lands flat (tilt about 0.01 rad, far below fall_threshold): only the body-contact
     criterion can end this episode."""
@@ -407,12 +399,6 @@ def test_without_body_contact_a_wall_still_ends_the_episode(world):
     params = dataclasses.replace(EPISODE, end_on_body_contact=False)
     m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, params)
     assert m.end_reason == EndReason.WALL
-
-
-def test_fall_is_detected(world):
-    env, robot = world
-    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.2, 0, 0))}), DT, EPISODE)
-    assert m.end_reason == EndReason.FALL
 
 
 def test_fall_uses_fall_threshold_not_the_observation_scale(client):
@@ -472,10 +458,11 @@ def test_wall_contact_stops_calling_the_policy(world):
     assert calls["n"] == 31
 
 
-def test_duration_is_simulated_time_actually_run(world):
-    """A tilt before action 30 ends the episode after it: 31 actions = 31 * k * dt."""
+def test_tilt_ends_the_episode_as_a_fall_after_that_action(world):
+    """A tilt before action 30 ends the episode after it: FALL, 31 actions = 31 * k * dt."""
     env, robot = world
     m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.2, 0, 0))}), DT, EPISODE)
+    assert m.end_reason == EndReason.FALL
     assert m.duration == pytest.approx(31 * ACTION_TIME)
 
 

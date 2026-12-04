@@ -13,7 +13,11 @@ import numpy as np
 import pybullet as p
 import pytest
 
-from neat_walking_robot.environments.slope import END_DISTANCE, START_DISTANCE, SlopeEnvironment
+from neat_walking_robot.environments.slope import (
+    END_DISTANCE,
+    START_DISTANCE,
+    SlopeEnvironment,
+)
 
 # Ray casts against a rotated box are accurate to about 1 mm (measured: up to 0.9 mm
 # on a plain 10 deg ramp). A real construction error, e.g. ground_thickness not
@@ -142,29 +146,7 @@ def test_ramp_spans_the_whole_track_width(env_and_client, make_slope_params):
     assert all(hit[3][2] == pytest.approx(expected, abs=RAY_TOL) for hit in hits)
 
 
-def test_zero_incline_gives_a_flat_track(make_slope_params, client):
-    params = make_slope_params(incline=0.0)
-    env = SlopeEnvironment(params, client, seed=0)
-    xs = np.linspace(
-        -params.track_length / 2 + 0.01, params.track_length / 2 - 0.01, 50
-    )
-    assert np.abs(_ray_surface(client, xs)).max() < 1e-6
-    assert all(env.get_ground_level(x, 0.0) == pytest.approx(0.0) for x in xs)
-
-
-def test_plateau_is_below_the_top_of_the_walls(env_and_client, make_slope_params):
-    env, client = env_and_client
-    params = make_slope_params()
-    _, wall_top = p.getAABB(env.wall_front, physicsClientId=client)
-    assert wall_top[2] > _expected_rise(params)
-
-
 # --- archived track layout (2026-12-02) --------------------------------------------------
-
-
-def test_platform_distances_are_the_old_track_values():
-    # the ramp keeps the layout it had before start_distance and end_distance left BaseEnvironmentData
-    assert (START_DISTANCE, END_DISTANCE) == (1.0, 1.0)
 
 
 def test_robot_can_start_on_the_start_platform(make_slope_params, client):

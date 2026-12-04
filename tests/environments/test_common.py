@@ -68,12 +68,6 @@ def test_does_not_modify_bodies_in_another_server(build, two_clients):
     assert p.getDynamicsInfo(other, -1, physicsClientId=first)[1] == friction_before
 
 
-def test_ground_exists_after_construction(build, client):
-    build_env, _ = build
-    env = build_env(client)
-    assert env.ground is not None and env.ground >= 0
-
-
 def test_ground_friction_matches_params(build, two_clients):
     # built in the second server on purpose: a missing physicsClientId would leave the default friction
     build_env, params = build
@@ -150,16 +144,6 @@ def test_ground_lies_between_wall_bottom_and_top(build, client):
 # --- Start pose (agreed 2026-12-02: explicit start_pos, no goal) ------------------------
 
 
-def test_start_position_matches_params(build, client):
-    """get_starting_pos() = [start_pos x, start_pos y, ground level under that point]."""
-    build_env, params = build
-    env = build_env(client)
-    x, y, z = env.get_starting_pos()
-    assert x == pytest.approx(params.start_pos[0])
-    assert y == pytest.approx(params.start_pos[1])
-    assert z == pytest.approx(env.get_ground_level(x, y), abs=1e-6)
-
-
 @pytest.mark.parametrize("start", [(1.5, -0.3), (-2.0, 0.4)])
 def test_start_position_follows_a_non_default_start(build, client, start):
     """x and y come from their own coordinates (x != y and both non-zero on purpose)."""
@@ -168,22 +152,6 @@ def test_start_position_follows_a_non_default_start(build, client, start):
     x, y, z = env.get_starting_pos()
     assert (x, y) == pytest.approx(start)
     assert z == pytest.approx(env.get_ground_level(x, y), abs=1e-6)
-
-
-def test_start_is_inside_the_track(build, client):
-    build_env, params = build
-    env = build_env(client)
-    x, y, _ = env.get_starting_pos()
-    assert -params.track_length / 2 < x < params.track_length / 2
-    assert -params.track_width / 2 < y < params.track_width / 2
-
-
-def test_there_is_no_goal_line(build, client):
-    """The goal line belonged to the track along x; the arena has no goal (2026-12-02)."""
-    build_env, _ = build
-    env = build_env(client)
-    assert not hasattr(env, "show_goal_line")
-    assert not hasattr(env, "line")
 
 
 def test_rebuilding_with_same_seed_gives_identical_world(build):

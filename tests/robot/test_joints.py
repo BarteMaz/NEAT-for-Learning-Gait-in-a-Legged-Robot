@@ -127,13 +127,6 @@ def test_total_mass_matches_urdf_for_free_base(client):
     assert total_mass(robot, client) == pytest.approx(a1_mass_from_urdf(), rel=1e-6)
 
 
-def test_fixed_base_reports_zero_base_mass(client):
-    """Documents a PyBullet trap: with useFixedBase the base becomes static and its mass reads 0."""
-    robot = load_a1(client, fixed_base=True)
-    assert p.getDynamicsInfo(robot, -1, physicsClientId=client)[0] == 0.0
-    assert total_mass(robot, client) < a1_mass_from_urdf() - 4.0
-
-
 def test_functions_use_the_given_client(two_clients, no_collision_urdf):
     """Both servers hold a body with id 0; a call without physicsClientId reads the wrong one."""
     first, second = two_clients

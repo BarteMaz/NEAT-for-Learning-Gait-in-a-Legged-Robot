@@ -87,8 +87,9 @@ def test_rejected_params_build_nothing(make_rough_params, client):
 @pytest.mark.parametrize(
     "env_type", list(EnvironmentType), ids=lambda t: t.name.lower()
 )
-def test_environment_type_round_trips_through_its_value(env_type):
-    # experiment configs and logs will store the type as text
+def test_environment_type_value_is_a_string(env_type):
+    # the YAML stores the type as text; `NAME = "value",` (trailing comma) would make the value a tuple
+    assert isinstance(env_type.value, str)
     assert EnvironmentType(env_type.value) is env_type
 
 
