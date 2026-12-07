@@ -10,6 +10,7 @@ from neat_walking_robot.analysis.plots import (
 from neat_walking_robot.analysis.replay import (
     ReplayRecord,
     fitness_mismatches,
+    height_score,
     replay_best_genomes,
     replay_run,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "fitness_mismatches",
     "genome_structure",
     "group_runs",
+    "height_score",
     "last_improvement",
     "load_run",
     "plot_best_fitness",

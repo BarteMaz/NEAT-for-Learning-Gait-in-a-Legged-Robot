@@ -12,8 +12,10 @@ Always written:
     summary.csv              one row per run: final fitness, structure, species, run time
 With --replay (simulates the best genome of every generation again; cached per run in
 results/<series>/<run>/best_metrics.csv):
-    best_replay.pdf/.png     distance and episode duration of the best genome per generation
-    and the replay columns in summary.csv (the replay is exact only on the machine that trained
+    best_replay.pdf/.png     distance, episode duration and mean trunk height of the best genome
+                             per generation
+    and the replay columns in summary.csv (also the share of steps with a body contact and the
+    height score H of distance_x_height) (the replay is exact only on the machine that trained
     the run; fitness_mismatches counts the generations where it is not).
 
 Example:

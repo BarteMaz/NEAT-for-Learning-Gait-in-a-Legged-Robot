@@ -9,6 +9,11 @@ On the machine that trained the run the replay is bit-identical (deterministicOv
 on another machine (other PyBullet build) the results may differ. Every record therefore keeps
 the saved and the replayed fitness, and `fitness_mismatches` counts the generations where they
 differ. The records are cached in results/<series>/<run>/best_metrics.csv.
+
+Posture (2026-12-07): every record also keeps the mean height of the trunk above the ground and
+the share of control steps with a body contact (a part other than the toes on the ground), both
+over the steps actually run, and the height score H of the fitness `distance_x_height`
+(see `height_score`), computed with the height thresholds of the run's own FitnessParams.
 """
 
 import csv
@@ -25,7 +30,7 @@ from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training.episode import EpisodeMetrics, run_episode
 from neat_walking_robot.training.evaluation import make_policy
-from neat_walking_robot.training.fitness import FITNESS
+from neat_walking_robot.training.fitness import FITNESS, FitnessParams
 
 CACHE_FILE = "best_metrics.csv"
 
@@ -42,6 +47,9 @@ class ReplayRecord:
     end_reason: str
     mean_duty_factor: float
     touchdowns: int
+    mean_height: float  # trunk above the ground, mean over the steps run [m]
+    body_contact_share: float  # steps run with a body contact / steps run
+    height_score: float  # H of distance_x_height, in [0, 1]
 
 
 RECORD_FIELDS = [f.name for f in fields(ReplayRecord)]
@@ -74,8 +82,26 @@ def simulate_genomes(run, genomes) -> dict[int, tuple[EpisodeMetrics, float]]:
         p.disconnect(physicsClientId=client)
 
 
-def _record(generation: int, genome, metrics: EpisodeMetrics, fitness: float) -> ReplayRecord:
+def height_score(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    """H of the fitness distance_x_height (training/fitness.py), the same formula:
+
+    H = sum over the steps run of ramp((height - height_low) / (height_high - height_low)) * [no body contact],
+    divided by number_of_steps, the step count of the FULL episode, so steps after an early end
+    count as 0. The ramp is clipped to [0, 1]. A run trained before 2026-12-05 has no height
+    thresholds in its pickled FitnessParams; the defaults of the class apply.
+    """
+    low, high = fitness_params.height_low, fitness_params.height_high
+    total = 0.0
+    for height, contact in zip(metrics.body_height_list, metrics.body_contact_detection_list, strict=True):
+        if not contact:
+            total += min(max((height - low) / (high - low), 0.0), 1.0)
+    return total / metrics.number_of_steps
+
+
+def _record(generation: int, genome, metrics: EpisodeMetrics, fitness: float,
+            fitness_params: FitnessParams) -> ReplayRecord:
     duty = metrics.duty_factor.values()
+    heights, contacts = metrics.body_height_list, metrics.body_contact_detection_list
     return ReplayRecord(
         generation=generation,
         genome_key=genome.key,
@@ -87,12 +113,19 @@ def _record(generation: int, genome, metrics: EpisodeMetrics, fitness: float) ->
         end_reason=metrics.end_reason.name,
         mean_duty_factor=float(sum(duty) / len(duty)) if duty else math.nan,
         touchdowns=int(sum(metrics.touchdowns.values())),
+        mean_height=float(sum(heights) / len(heights)) if heights else math.nan,
+        body_contact_share=float(sum(contacts) / len(contacts)) if contacts else math.nan,
+        height_score=float(height_score(metrics, fitness_params)),
     )
 
 
-def _read_cache(path: Path) -> list[ReplayRecord]:
+def _read_cache(path: Path) -> list[ReplayRecord] | None:
+    """Records from the cache, or None for a cache of an older format (other columns)."""
     with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+        reader = csv.DictReader(f)
+        if reader.fieldnames != RECORD_FIELDS:
+            return None
+        rows = list(reader)
     types = {f.name: f.type for f in fields(ReplayRecord)}  # int, float or str
     return [ReplayRecord(**{k: types[k](v) for k, v in row.items()}) for row in rows]
 
@@ -110,12 +143,13 @@ def replay_best_genomes(run, use_cache: bool = True) -> list[ReplayRecord]:
     if use_cache and cache.exists():
         records = _read_cache(cache)
         keys = [genome.key for genome in run.best_genomes]
-        if [r.genome_key for r in records] == keys:
+        if records is not None and [r.genome_key for r in records] == keys:
             return records
 
     results = simulate_genomes(run, run.best_genomes)
+    params = run.training_config.fitness_params
     records = [
-        _record(generation, genome, *results[genome.key])
+        _record(generation, genome, *results[genome.key], params)
         for generation, genome in enumerate(run.best_genomes)
     ]
     _write_cache(cache, records)

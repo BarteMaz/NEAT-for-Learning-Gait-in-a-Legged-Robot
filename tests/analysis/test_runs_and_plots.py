@@ -13,6 +13,11 @@ Contract (agreed 2026-12-03):
 - replay_best_genomes re-simulates every best genome (each key once); on the same machine the
   replayed fitness equals the saved one exactly; the records are cached in best_metrics.csv and
   the cache is reused only if it lists the same genome keys,
+- (2026-12-07) every record also has the mean trunk height above the ground and the share of
+  steps with a body contact (both over the steps run) and the height score H of
+  distance_x_height (height_score: the same formula and the run's own height thresholds, so
+  D * H equals that fitness); a cache of an older format (other columns) is recomputed; the
+  replay figure has three panels in one row (distance, duration, mean height),
 - the figures: one fitness panel per variant, shared panels for structure and replay; at most
   8 variants; save_figure writes PDF and PNG; summary has one row per run; the shared-axis fitness
   figure (2026-12-04) only for variants with the same fitness function, else ValueError,
@@ -21,6 +26,7 @@ A real run is made once per module with train.py (6 genomes, 3 generations, 0.5 
 """
 
 import argparse
+import dataclasses
 import importlib.util
 import shutil
 from pathlib import Path
@@ -38,7 +44,12 @@ from neat_walking_robot.analysis.runs import (
     read_csv_rows,
 )
 from neat_walking_robot.training import evaluation
-from neat_walking_robot.training.fitness import FitnessFunction
+from neat_walking_robot.training.episode import EndReason, EpisodeMetrics
+from neat_walking_robot.training.fitness import (
+    FitnessFunction,
+    FitnessParams,
+    distance_x_height,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATIONS = 3
@@ -244,9 +255,97 @@ def test_replay_on_another_machine_is_reported(runs, monkeypatch, tmp_path):
     assert replay.fitness_mismatches(records) == GENERATIONS
 
 
+# --- posture: height, body contact, H (2026-12-07) -------------------------------------
+
+def _metrics(heights, contacts, number_of_steps, distance=2.0):
+    toes = ("FR_toe", "FL_toe", "RR_toe", "RL_toe")
+    return EpisodeMetrics(max_distance=distance, toes_path_length=0.0, duty_factor=dict.fromkeys(toes, 0.5),
+                          touchdowns=dict.fromkeys(toes, 0), end_reason=EndReason.TIME_LIMIT, episode_length=1.0,
+                          duration=1.0, number_of_steps=number_of_steps,
+                          body_contact_detection_list=list(contacts), body_height_list=list(heights))
+
+
+HEIGHTS = [0.05, 0.13, 0.19, 0.25, 0.40]
+
+
+@pytest.mark.parametrize("contacts, steps, expected", [
+    ([False] * 5, 5, (0 + 0 + 0.5 + 1 + 1) / 5),       # ramp 0.13-0.25, clipped at both ends
+    ([False, False, False, False, True], 5, 1.5 / 5),  # a step with a body contact counts 0
+    ([False] * 5, 10, 2.5 / 10),                       # early end: the missing steps count 0
+])
+def test_height_score_values(contacts, steps, expected):
+    params = FitnessParams(time_weight=0.0, height_low=0.13, height_high=0.25)
+    assert replay.height_score(_metrics(HEIGHTS, contacts, steps), params) == pytest.approx(expected)
+
+
+def test_height_score_uses_the_given_thresholds():
+    params = FitnessParams(time_weight=0.0, height_low=0.05, height_high=0.15)
+    expected = (0 + 0.8 + 1 + 1 + 1) / 5
+    assert replay.height_score(_metrics(HEIGHTS, [False] * 5, 5), params) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("low, high", [(0.13, 0.25), (0.10, 0.25), (0.05, 0.40)])
+@pytest.mark.parametrize("contacts", [[False] * 5, [True, False, True, False, False], [True] * 5])
+def test_distance_times_height_score_is_the_distance_x_height_fitness(low, high, contacts):
+    """The replay's H must be the H of the fitness, not a look-alike."""
+    params = FitnessParams(time_weight=0.0, height_low=low, height_high=high)
+    m = _metrics(HEIGHTS, contacts, 7, distance=3.5)
+    assert 3.5 * replay.height_score(m, params) == pytest.approx(distance_x_height(m, params))
+
+
+def test_record_averages_height_and_contact_over_the_steps_run():
+    """Early end after 4 of 10 steps: mean height and contact share over the 4 steps, H over all 10."""
+    params = FitnessParams(time_weight=0.0, height_low=0.13, height_high=0.25)
+    m = _metrics([0.10, 0.20, 0.25, 0.30], [True, False, False, False], 10)
+    genome = type("G", (), {"key": 7, "fitness": 1.0})()
+    r = replay._record(3, genome, m, 1.0, params)
+    assert r.mean_height == pytest.approx(0.2125)
+    assert r.body_contact_share == pytest.approx(0.25)
+    assert r.height_score == pytest.approx((0 + 7 / 12 + 1 + 1) / 10)
+
+
+def test_replay_uses_the_height_thresholds_of_the_run(runs, tmp_path):
+    """Thresholds 0.0-0.01 m: every step without a body contact scores 1, so H = (steps without a
+    contact) / number_of_steps; with the default thresholds (0.13-0.25) H would differ."""
+    run = load_run(_copy_run(runs[0], tmp_path))
+    params = FitnessParams(time_weight=0.05, height_low=0.0, height_high=0.01)
+    run = dataclasses.replace(run, training_config=dataclasses.replace(run.training_config, fitness_params=params))
+    results = replay.simulate_genomes(run, run.best_genomes[-1:])
+    metrics, _ = results[run.best_genomes[-1].key]
+    expected = sum(not c for c in metrics.body_contact_detection_list) / metrics.number_of_steps
+    records = replay.replay_best_genomes(run, use_cache=False)
+    assert records[-1].height_score == pytest.approx(expected)
+    assert expected != pytest.approx(replay.height_score(metrics, FitnessParams(time_weight=0.05)))
+
+
+def test_replay_records_the_posture(runs):
+    records = replay.replay_best_genomes(runs[0], use_cache=False)
+    for r in records:
+        assert 0.05 < r.mean_height < 0.5  # between lying (0.06 m) and above the rest pose (0.31 m)
+        assert 0.0 <= r.body_contact_share <= 1.0
+        assert 0.0 <= r.height_score <= 1.0
+    cached = replay.replay_best_genomes(runs[0])
+    assert cached == records  # the new fields survive the cache
+
+
+def test_cache_of_an_older_format_is_recomputed(runs, monkeypatch):
+    run = runs[0]
+    replay.replay_best_genomes(run, use_cache=False)
+    cache = run.path / replay.CACHE_FILE
+    lines = cache.read_text().splitlines()
+    n_old = len(replay.RECORD_FIELDS) - 3  # the format before 2026-12-07
+    cache.write_text("\n".join(",".join(line.split(",")[:n_old]) for line in lines) + "\n")
+    calls = []
+    real = replay.simulate_genomes
+    monkeypatch.setattr(replay, "simulate_genomes", lambda *a: calls.append(1) or real(*a))
+    records = replay.replay_best_genomes(run)
+    assert calls == [1]
+    assert all(r.mean_height > 0 for r in records)
+
+
 def test_fitness_mismatches_counts_differences():
     def record(saved, replayed):
-        return replay.ReplayRecord(0, 1, saved, replayed, 0.0, 1.0, 0.0, "TIME_LIMIT", 0.5, 0)
+        return replay.ReplayRecord(0, 1, saved, replayed, 0.0, 1.0, 0.0, "TIME_LIMIT", 0.5, 0, 0.3, 0.0, 1.0)
     assert replay.fitness_mismatches([record(1.0, 1.0), record(1.0, 1.1), record(0.0, 0.0)]) == 1
 
 
@@ -264,7 +363,9 @@ def test_structure_and_replay_figures_have_their_panels(runs):
     assert len([ax for ax in structure.axes if ax.get_visible()]) == len(plots.STRUCTURE_PANELS)
     replays = {r.path: replay.replay_best_genomes(r) for r in runs}
     replayed = plots.plot_replay(groups, replays)
-    assert len([ax for ax in replayed.axes if ax.get_visible()]) == len(plots.REPLAY_PANELS)
+    assert len([ax for ax in replayed.axes if ax.get_visible()]) == len(plots.REPLAY_PANELS) == 3
+    assert len(replayed.axes) == 3  # one row, no hidden fourth panel
+    assert "mean_height" in plots.REPLAY_PANELS
 
 
 def test_shared_fitness_figure_draws_one_median_per_variant(runs):
@@ -301,6 +402,14 @@ def test_summary_has_one_row_per_run(runs, tmp_path):
     assert [(row["name"], row["seed"]) for row in rows] == [("a", 1), ("a", 2)]
     assert rows[0]["best_fitness"] == runs[0].best_fitness[-1]
     assert rows[0]["fitness_mismatches"] == 0
+    # posture columns come from the LAST generation: make the earlier records differ on purpose
+    records = replays[runs[0].path]
+    marked = [dataclasses.replace(r, mean_height=-1.0, body_contact_share=-1.0, height_score=-1.0)
+              for r in records[:-1]] + [records[-1]]
+    row = plots.summary_rows(runs[:1], {runs[0].path: marked})[0]
+    last = records[-1]
+    assert (row["best_mean_height"], row["best_body_contact_share"], row["best_height_score"]) == \
+        (last.mean_height, last.body_contact_share, last.height_score)
     path = tmp_path / "summary.csv"
     plots.write_summary(rows, path)
     assert len(path.read_text(encoding="utf-8").strip().splitlines()) == 3

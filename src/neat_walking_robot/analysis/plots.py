@@ -41,6 +41,7 @@ STRUCTURE_PANELS = {
 REPLAY_PANELS = {
     "max_distance": "Dystans D najlepszego genomu [m]",
     "duration": "Czas epizodu T najlepszego genomu [s]",
+    "mean_height": "Średnia wysokość korpusu nad podłożem [m]",
 }
 
 
@@ -143,10 +144,10 @@ def plot_best_fitness_shared(groups: dict[str, list[RunData]]) -> Figure:
 
 
 def _plot_shared_panels(groups: dict[str, list[RunData]], panels: dict[str, str],
-                        values_of, ylims: dict | None = None) -> Figure:
+                        values_of, ylims: dict | None = None, max_cols: int = 2) -> Figure:
     """Panels with all variants together (same units); values_of(run, field) -> list per generation."""
     colors = _group_colors(groups)
-    rows, cols = _grid(len(panels), max_cols=2)
+    rows, cols = _grid(len(panels), max_cols=max_cols)
     fig = Figure(figsize=(4.2 * cols, 2.8 * rows + 0.5), layout="constrained")
     axes = fig.subplots(rows, cols, squeeze=False, sharex=True)
     for ax, (field, title) in zip(axes.flat, panels.items()):
@@ -188,11 +189,12 @@ def plot_structure(groups: dict[str, list[RunData]]) -> Figure:
 
 
 def plot_replay(groups: dict[str, list[RunData]], replays: dict[Path, list[ReplayRecord]]) -> Figure:
-    """Distance and duration of the best genome of every generation (simulated again)."""
+    """Distance, episode duration and mean trunk height of the best genome of every generation
+    (simulated again), in one row."""
     def values_of(run, field):
         return [getattr(r, field) for r in replays[run.path]]
 
-    return _plot_shared_panels(groups, REPLAY_PANELS, values_of)
+    return _plot_shared_panels(groups, REPLAY_PANELS, values_of, max_cols=len(REPLAY_PANELS))
 
 
 def save_figure(fig: Figure, base_path: Path, dpi: int = 200) -> list[Path]:
@@ -207,7 +209,8 @@ SUMMARY_FIELDS = [
     "name", "seed", "fitness_function", "generations", "runtime_min",
     "best_fitness", "last_improvement", "mean_fitness_last", "species_max", "species_last",
     *[f"best_{field}" for field in STRUCTURE_FIELDS],
-    "best_max_distance", "best_duration", "best_end_reason", "fitness_mismatches",
+    "best_max_distance", "best_duration", "best_end_reason",
+    "best_mean_height", "best_body_contact_share", "best_height_score", "fitness_mismatches",
 ]
 
 
@@ -235,6 +238,9 @@ def summary_rows(runs: list[RunData], replays: dict[Path, list[ReplayRecord]] | 
                 best_max_distance=records[-1].max_distance,
                 best_duration=records[-1].duration,
                 best_end_reason=records[-1].end_reason,
+                best_mean_height=records[-1].mean_height,
+                best_body_contact_share=records[-1].body_contact_share,
+                best_height_score=records[-1].height_score,
                 fitness_mismatches=fitness_mismatches(records),
             )
         rows.append(row)
