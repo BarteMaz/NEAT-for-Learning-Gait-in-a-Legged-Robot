@@ -8,7 +8,7 @@ share the best genome (elitism keeps its key), so every genome key is simulated 
 On the machine that trained the run the replay is bit-identical (deterministicOverlappingPairs);
 on another machine (other PyBullet build) the results may differ. Every record therefore keeps
 the saved and the replayed fitness, and `fitness_mismatches` counts the generations where they
-differ. The records are cached in results/<run>/best_metrics.csv.
+differ. The records are cached in results/<series>/<run>/best_metrics.csv.
 """
 
 import csv

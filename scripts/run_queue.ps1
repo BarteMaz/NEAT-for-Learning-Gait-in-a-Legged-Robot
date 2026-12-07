@@ -5,13 +5,10 @@
 # and restore it afterwards; check that Windows Update has no restart scheduled.
 
 $runs = @(
-    @{ name = "U_t30"; config = "tconfig_F1.yaml"; neat = "U_t30.ini" },
-    @{ name = "U_t12"; config = "tconfig_F1.yaml"; neat = "U_t30.ini" },
-    @{ name = "PD25_t30"; config = "tconfig_F1.yaml"; neat = "PD25_t30.ini" },
-    @{ name = "PD25_t11"; config = "tconfig_F1.yaml"; neat = "PD25_t11.ini" },
-    @{ name = "FD_t30"; config = "tconfig_F1.yaml"; neat = "FD_t30.ini" },
-    @{ name = "FD_t11"; config = "tconfig_F1.yaml"; neat = "FD_t11.ini" },
+    @{ name = "U_t18"; config = "tconfig_F1.yaml"; neat = "U_t18.ini" },
+    @{ name = "PD25_t18"; config = "tconfig_F1.yaml"; neat = "PD25_t18.ini" }
 )
+$series = "height_penalty_2026-12-07"   # subdirectory of results/ for all runs of this queue
 $seeds = @(1, 2, 3)          # e.g. @(1, 2, 3) for several seeds per variant
 $generations = 100
 $workers = 12
@@ -23,7 +20,7 @@ foreach ($seed in $seeds) {
         $log = "logs/$($run.name)_$seed.log"
         Write-Host "$(Get-Date -Format T)  start $($run.name), seed $seed"
         uv run python scripts/train.py --train_config $run.config --neat_config $run.neat `
-            --seed $seed --generations $generations --workers $workers --name $run.name *> $log
+            --seed $seed --generations $generations --workers $workers --name $run.name --series $series *> $log
         if ($LASTEXITCODE -ne 0) { Write-Host "  FAILED (exit $LASTEXITCODE), see $log" }
         else { Write-Host "$(Get-Date -Format T)  done  $($run.name), seed $seed" }
     }

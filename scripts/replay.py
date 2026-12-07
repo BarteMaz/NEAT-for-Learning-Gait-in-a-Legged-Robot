@@ -36,7 +36,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 def main(arguments):
     # read run's training configuration and best genome
-    run_dir = PROJECT_ROOT / "results" / arguments.run_name
+    run_dir = PROJECT_ROOT / "results" / arguments.series / arguments.run_name
     training_config, winner, neat_conf_path = load_run_config(run_dir)
     neat_config = load_neat_config(neat_conf_path)
 
@@ -74,6 +74,7 @@ def main(arguments):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--series", type=str, required=True, help="subdirectory of results/ holding the run")
     parser.add_argument("--run_name", type=str, required=True)
     parser.add_argument("--delay", type=int, default=1)
     args = parser.parse_args()

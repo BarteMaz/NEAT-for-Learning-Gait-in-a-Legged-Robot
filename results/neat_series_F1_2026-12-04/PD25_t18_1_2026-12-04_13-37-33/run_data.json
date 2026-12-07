@@ -1,0 +1,12 @@
+{
+  "name": "PD25_t18",
+  "generations": 100,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 111.26512269999876,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "053fa222eb20a4af50d52bade6120b86287825ae",
+    "dirty": true
+  }
+}

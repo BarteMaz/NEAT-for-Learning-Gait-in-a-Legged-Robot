@@ -37,6 +37,9 @@ class EpisodeMetrics:
     end_reason: EndReason
     episode_length: float
     duration: float
+    number_of_steps: int
+    body_contact_detection_list: list[bool]
+    body_height_list: list[float]
 
 
 def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams) -> EpisodeMetrics:
@@ -50,6 +53,8 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     max_distance = 0.0
     toes_path_length = 0.0
     episode_duration = 0.0
+    body_contact_detection_list = []
+    body_height_list = []
     reason = None
 
 
@@ -83,13 +88,16 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         toes_position = new_toes_position
 
         info = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=client_id)
-        current_x, current_y = info[0][0:2]
+        current_x, current_y, current_z = info[0]
         roll, pitch = p.getEulerFromQuaternion(info[1])[0:2]
 
         # calculate distance from starting point
         current_distance = np.sqrt((current_x - start_x) ** 2 + (current_y - start_y) ** 2)
         if max_distance < current_distance:
             max_distance = current_distance
+
+        # register body height in current step
+        body_height_list.append(current_z - env.get_ground_level(current_x, current_y))
 
         for toe_name, value in robot.get_toes_contact_points().items():
             stance[toe_name] += value
@@ -103,6 +111,22 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
             toes_states[toe_name]["buffer"].pop(0)
         samples += 1
 
+        ground_contacts = p.getContactPoints(bodyA=robot.robot_id, bodyB=env.ground, physicsClientId=client_id)
+        for contact_point in ground_contacts:
+            if contact_point[3] not in toes_links_id:
+                flag_ground_contact = True
+                break
+
+        if flag_ground_contact:
+            body_contact_detection_list.append(True)
+            flag_ground_contact = False
+            if params.end_on_body_contact:
+                reason = EndReason.BODY_CONTACT
+                episode_duration = (n + 1) * params.k * dt
+                break
+        else:
+            body_contact_detection_list.append(False)
+
         # check end conditions
         for wall in walls_id:
             if len(p.getContactPoints(bodyA=wall, bodyB=robot.robot_id, physicsClientId=client_id)):
@@ -113,17 +137,6 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
         if flag_wall_contact:
             break
-
-        if params.end_on_body_contact:
-            ground_contacts = p.getContactPoints(bodyA=robot.robot_id, bodyB=env.ground, physicsClientId=client_id)
-            for contact_point in ground_contacts:
-                if contact_point[3] not in toes_links_id:
-                    flag_ground_contact = True
-                    reason = EndReason.BODY_CONTACT
-                    episode_duration = (n + 1) * params.k * dt
-                    break
-            if flag_ground_contact:
-                break
 
         if np.abs(roll) > robot.fall_threshold or np.abs(pitch) > robot.fall_threshold:
             reason = EndReason.FALL
@@ -146,6 +159,9 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         end_reason=reason,
         episode_length=params.episode_time,
         duration=episode_duration,
+        number_of_steps=action_number,
+        body_contact_detection_list=body_contact_detection_list,
+        body_height_list=body_height_list
     )
 
     return measurements

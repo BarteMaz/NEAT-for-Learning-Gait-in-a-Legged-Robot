@@ -2,8 +2,9 @@
 
 Contract (agreed 2026-11-19 / 2026-11-21, configuration files 2026-11-28; 2026-12-03: the .ini uses the
 custom activation plain_tanh, so a saved run is reloaded with load_neat_config, as replay.py does):
-- every run writes into its own directory results/<name>_<seed>_<date-time>/ and never
-  reuses an existing one,
+- every run writes into its own directory results/<series>/<name>_<seed>_<date-time>/ and never
+  reuses an existing one; --series is required (2026-12-05: runs grouped by series) and is
+  recorded in run_data.json,
 - --train_config and --neat_config take file names; the training YAML is read from
   TRAIN_CONFIG_PATH (configs/train/) and the NEAT .ini from NEAT_CONFIG_PATH (configs/neat/)
   (two folders since 2026-12-03 evening; a file in the wrong folder is not found),
@@ -31,6 +32,7 @@ import json
 import multiprocessing as mp
 import pickle
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -120,13 +122,14 @@ def train(tmp_path, monkeypatch):
 
 
 def run(train, *, name="t", seed=3, generations=2, workers=0, pop_size=POP_SIZE,
-        train_config=TRAIN_CONFIG, neat_config=NEAT_CONFIG) -> Path:
-    """Runs main() and returns the new run directory. Defaults match train.py's argparse defaults."""
-    results = train.RESULTS_PATH
+        train_config=TRAIN_CONFIG, neat_config=NEAT_CONFIG, series="s") -> Path:
+    """Runs main() and returns the new run directory (looked for in RESULTS_PATH/<series>/).
+    Defaults match train.py's argparse defaults (--series has none: "s" here)."""
+    results = train.RESULTS_PATH / series
     before = set(results.iterdir()) if results.exists() else set()
     args = argparse.Namespace(
         name=name, seed=seed, generations=generations, workers=workers, pop_size=pop_size,
-        train_config=train_config, neat_config=neat_config,
+        train_config=train_config, neat_config=neat_config, series=series,
     )
     train.main(args)
     if "client" in evaluation._worker:
@@ -151,9 +154,19 @@ def load_pickle(path: Path):
 
 
 def test_run_directory_name_and_contents(train):
-    run_dir = run(train, name="abc", seed=7)
+    run_dir = run(train, name="abc", seed=7, series="ser")
+    assert run_dir.parent == train.RESULTS_PATH / "ser"
     assert run_dir.name.startswith("abc_7_")
     assert EXPECTED_FILES <= {f.name for f in run_dir.iterdir()}
+
+
+def test_series_are_separate_directories(train):
+    """Runs of two series land in two subdirectories of results/ and nothing else is created there."""
+    first = run(train, name="v", seed=1, generations=1, series="one")
+    second = run(train, name="v", seed=1, generations=1, series="two")
+    assert first.parent.name == "one" and second.parent.name == "two"
+    assert sorted(d.name for d in train.RESULTS_PATH.iterdir()) == ["one", "two"]
+    assert json.loads((second / "run_data.json").read_text(encoding="utf-8"))["series"] == "two"
 
 
 def test_existing_run_directory_is_never_reused(train, monkeypatch):
@@ -206,6 +219,7 @@ def test_run_data_records_the_arguments(train):
     run_dir = run(train, name="rd", generations=2, workers=0)
     data = json.loads((run_dir / "run_data.json").read_text(encoding="utf-8"))
     assert data["name"] == "rd"
+    assert data["series"] == "s"
     assert data["generations"] == 2
     assert data["num_workers"] == 0
     assert data["pop_size"] == POP_SIZE
@@ -261,6 +275,22 @@ def test_command_line_parses(tmp_path):
     result = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert "--train_config" in result.stdout and "--neat_config" in result.stdout
+    assert "--series" in result.stdout
+
+
+def test_missing_series_is_refused_before_training(tmp_path):
+    """Without --series argparse stops with an error (exit code 2); no results directory appears.
+    A copy of the script in tmp_path/scripts/ is run (its PROJECT_ROOT is tmp_path), so a train.py
+    that does not require --series cannot write into the real results/; it fails on the missing
+    configs instead, quickly."""
+    script = tmp_path / "scripts" / "train.py"
+    script.parent.mkdir()
+    shutil.copy2(TRAIN_PATH, script)
+    result = subprocess.run([sys.executable, str(script), "--name", "x", "--generations", "1"],
+                            capture_output=True, text=True, cwd=tmp_path, timeout=120, check=False)
+    assert result.returncode == 2, result.stderr
+    assert "--series" in result.stderr
+    assert not (tmp_path / "results").exists()
 
 
 @pytest.mark.parametrize("train_config", [TRAIN_CONFIG, FIXED_BASE_CONFIG])

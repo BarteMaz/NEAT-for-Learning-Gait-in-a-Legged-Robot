@@ -23,6 +23,9 @@ live in configs/train/ since 2026-12-03 evening):
 - fitness params: the file gives time_weight; the removed goal_bonus / penalty fail,
 - the series of 2026-12-03 (configs/train/tconfig_F0/F1/F2.yaml) differ only in fitness.function
   (distance, distance_x_survival, distance_plus_time); all end on body contact, time_weight 0.05,
+- (2026-12-07) configs/train/tconfig_height.yaml: fitness distance_x_height with height_low 0.13 and
+  height_high 0.25 from the file, end_on_body_contact false; otherwise the same as the F1 series
+  file; fitness params without the height keys get the FitnessParams defaults,
 - calculate_stride_params(h, v, g) stays as a helper for choosing episode_time and arena size
   (Alexander 1976): stride_length = 2.3 * h * Fr**0.3, Fr = v**2 / (g * h), duration = length / v,
 - every YAML in configs/train/ loads, and a rough terrain in it fits through the GUI shared
@@ -133,7 +136,7 @@ def test_default_keeps_the_episode_and_arena_of_the_2026_12_02_runs(default):
 def test_training_files_are_found():
     """An empty TRAINING_YAMLS (wrong folder) would silently skip every test parametrized with it."""
     names = {path.name for path in TRAINING_YAMLS}
-    assert {"train_config.yaml", "tconfig_F0.yaml", "tconfig_F1.yaml", "tconfig_F2.yaml"} <= names
+    assert {"train_config.yaml", "tconfig_F0.yaml", "tconfig_F1.yaml", "tconfig_F2.yaml", "tconfig_height.yaml"} <= names
 
 
 @pytest.mark.parametrize("path", TRAINING_YAMLS, ids=lambda path: path.name)
@@ -374,6 +377,35 @@ def test_series_files_differ_only_in_the_fitness_function():
     for raw in raws:
         raw["fitness"].pop("function")
     assert raws[0] == raws[1] == raws[2]
+
+
+def test_height_file_uses_distance_x_height_without_the_contact_end():
+    config = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_height.yaml", seed=0)
+    assert config.fitness_function == FitnessFunction.DH
+    assert config.episode_params.end_on_body_contact is False
+    assert config.fitness_params.height_low == pytest.approx(0.13)
+    assert config.fitness_params.height_high == pytest.approx(0.25)
+
+
+def test_height_file_differs_from_the_f1_file_only_in_fitness_and_contact_end():
+    """One series = one change: arena, robot, simulation and episode length as in the F1 series."""
+    height, f1 = _series_raw("tconfig_height.yaml"), _series_raw("tconfig_F1.yaml")
+    for raw in (height, f1):
+        raw.pop("fitness")
+        raw["episode"].pop("end_on_body_contact")
+    assert height == f1
+
+
+def test_height_params_come_from_the_file_and_default_when_left_out(load_modified):
+    def given(raw):
+        raw["fitness"]["params"] = {"time_weight": 0.05, "height_low": 0.1, "height_high": 0.3}
+
+    def left_out(raw):
+        raw["fitness"]["params"] = {"time_weight": 0.05}
+    params = load_modified(given).fitness_params
+    assert (params.height_low, params.height_high) == (pytest.approx(0.1), pytest.approx(0.3))
+    params = load_modified(left_out).fitness_params
+    assert (params.height_low, params.height_high) == (pytest.approx(0.13), pytest.approx(0.25))
 
 
 # --- errors instead of silent mistakes ---------------------------------------------

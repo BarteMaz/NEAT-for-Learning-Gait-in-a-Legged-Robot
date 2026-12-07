@@ -113,6 +113,35 @@ def plot_best_fitness(groups: dict[str, list[RunData]], show_mean: bool = True) 
     return fig
 
 
+def plot_best_fitness_shared(groups: dict[str, list[RunData]]) -> Figure:
+    """Best and mean fitness of all variants on shared axes (medians of the seeds only).
+
+    Only meaningful when every variant uses the same fitness function, so that is required.
+    """
+    functions = {r.training_config.fitness_function for runs in groups.values() for r in runs}
+    if len(functions) != 1:
+        raise ValueError(f"variants use different fitness functions {sorted(f.value for f in functions)}; "
+                         "their fitness values cannot share an axis")
+    colors = _group_colors(groups)
+    fig = Figure(figsize=(9.0, 3.4), layout="constrained")
+    axes = fig.subplots(1, 2, sharex=True, sharey=True)
+    for ax, attribute, title in zip(axes, ("best_fitness", "mean_fitness"),
+                                    ("Najlepszy fitness (mediana ziaren)", "Średni fitness populacji (mediana ziaren)")):
+        for name, runs in groups.items():
+            values = _stack([getattr(r, attribute) for r in runs])
+            ax.step(np.arange(values.shape[1]), np.median(values, axis=0), where="post",
+                    color=colors[name], linewidth=MEDIAN_WIDTH)
+        ax.set_title(title, fontsize=9, loc="left")
+        ax.set_xlabel("pokolenie", fontsize=8, color=TEXT)
+        ax.set_ylim(bottom=0)
+        _style(ax)
+    axes[0].set_ylabel(f"fitness ({functions.pop().value})", fontsize=8, color=TEXT)
+    handles = [Line2D([], [], color=colors[name], linewidth=MEDIAN_WIDTH, label=f"{name} (n = {len(runs)})")
+               for name, runs in groups.items()]
+    fig.legend(handles=handles, loc="outside lower center", ncols=min(len(handles), 4), fontsize=8, frameon=False)
+    return fig
+
+
 def _plot_shared_panels(groups: dict[str, list[RunData]], panels: dict[str, str],
                         values_of, ylims: dict | None = None) -> Figure:
     """Panels with all variants together (same units); values_of(run, field) -> list per generation."""

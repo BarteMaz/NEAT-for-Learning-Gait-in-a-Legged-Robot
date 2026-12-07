@@ -20,6 +20,13 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
 - the body-contact part is switched by EpisodeParams.end_on_body_contact (default True; 2026-12-02):
   with False only the tilt is a fall, and a trunk lying flat on the ground no longer ends the episode,
 - duration is the simulated time actually run: (actions executed) * k * dt,
+- (2026-12-07) per executed action, after its k physics steps: body_height_list holds the height of
+  the base above the ground under it (base z - env.get_ground_level(x, y) at the base's own x, y)
+  and body_contact_detection_list whether any part other than the toes touches the ground. Both
+  have exactly one entry per executed action, also when the episode ends on a wall, a tilt or a body
+  contact (the last action is included); number_of_steps is the PLANNED number of actions,
+- the body contact is detected whatever end_on_body_contact says; the flag decides only whether
+  the contact ends the episode, and a wall ends it also while the body lies on the ground,
 - the same policy gives identical metrics twice,
 - all PyBullet calls go to the robot's own server.
 """
@@ -421,6 +428,119 @@ def test_no_tilt_fall_when_threshold_is_above_any_angle(client):
     env, robot = build(client, spec)
     m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0, 1.0), (1.0, 0, 0))}), DT, EPISODE)
     assert m.duration > 40 * ACTION_TIME
+
+
+# --- height and body contact per action (2026-12-07) ------------------------------
+
+def test_one_height_and_contact_entry_per_action_and_planned_steps(world):
+    env, robot = world
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert m.number_of_steps == N_ACTIONS
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == N_ACTIONS
+
+
+def test_standing_robot_is_high_and_touches_only_with_the_toes(world):
+    """Rest pose: base about 0.3 m above the ground (0.313 m measured at 480 Hz), no body contact."""
+    env, robot = world
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert 0.25 < min(m.body_height_list) and max(m.body_height_list) < 0.35
+    assert not any(m.body_contact_detection_list)
+
+
+def test_height_is_measured_after_the_action(world):
+    """Lifted 0.4 m right before action 30: entry 30 already shows it (heights after the k steps)."""
+    env, robot = world
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0, 0.4), LEVEL)}), DT, EPISODE)
+    assert m.body_height_list[30] > m.body_height_list[29] + 0.3
+
+
+def test_height_is_taken_above_the_ground_under_the_base(world, monkeypatch):
+    """The ground level is asked at the base's own (x, y) and subtracted from the base z."""
+    env, robot = world
+    asked = []
+
+    def ground_level(x, y):
+        asked.append((x, y))
+        return 0.1
+
+    monkeypatch.setattr(env, "get_ground_level", ground_level)
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(0.5, 0.2), LEVEL)}), DT, EPISODE)
+    assert len(asked) == N_ACTIONS
+    start = robot.start_base_position
+    assert asked[0] == pytest.approx(start[0:2], abs=0.02)
+    assert asked[40] == pytest.approx((start[0] + 0.5, start[1] + 0.2), abs=0.05)
+    assert 0.15 < m.body_height_list[0] < 0.25   # about 0.3 m minus 0.1 m
+
+
+def test_flat_trunk_on_the_ground_is_low_and_in_contact_without_ending(world):
+    """Legs folded before action 30, contact end off: the episode runs to the end, the body touches
+    the ground and the trunk is far below the 0.13 m threshold of the DH fitness."""
+    env, robot = world
+    policy, _ = fold_legs_at(robot, 30, [])
+    params = dataclasses.replace(EPISODE, end_on_body_contact=False)
+    m = run_episode(robot, env, policy, DT, params)
+    assert m.end_reason == EndReason.TIME_LIMIT
+    assert not any(m.body_contact_detection_list[:29])
+    assert all(m.body_contact_detection_list[60:])
+    assert max(m.body_height_list[60:]) < 0.10
+
+
+def test_body_contact_is_read_anew_in_every_action(world):
+    """Contact end off: lying from action 30, lifted 1 m into the air before action 60. While it falls
+    (about 0.45 s, more than 20 actions) nothing touches the ground: the entries go back to False."""
+    env, robot = world
+    fold, _ = fold_legs_at(robot, 30, [])
+    lift = teleports(robot, {60: (shifted(0, 0, 1.0), LEVEL)})
+
+    def policy(obs):
+        fold(obs)
+        return lift(obs)
+
+    params = dataclasses.replace(EPISODE, end_on_body_contact=False)
+    m = run_episode(robot, env, policy, DT, params)
+    assert all(m.body_contact_detection_list[45:60])
+    assert not any(m.body_contact_detection_list[60:70])
+    assert min(m.body_height_list[60:70]) > 0.5
+
+
+def test_body_contact_end_records_its_last_action(world):
+    """With the contact end on, the last entry is the contact that ended the episode."""
+    env, robot = world
+    policy, state = fold_legs_at(robot, 30, [])
+    m = run_episode(robot, env, policy, DT, EPISODE)
+    assert m.end_reason == EndReason.BODY_CONTACT
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == state["n"]
+    assert m.body_contact_detection_list[-1] is True
+    assert not any(m.body_contact_detection_list[:-1])
+    assert m.number_of_steps == N_ACTIONS
+
+
+@pytest.mark.parametrize("end_on_body_contact", [True, False])
+def test_wall_end_records_its_last_action(world, end_on_body_contact):
+    env, robot = world
+    params = dataclasses.replace(EPISODE, end_on_body_contact=end_on_body_contact)
+    m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, params)
+    assert m.end_reason == EndReason.WALL
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == 31
+
+
+def test_wall_ends_the_episode_also_while_the_body_lies_on_the_ground(world):
+    """Contact end off, legs folded at action 30 (the body lies on the ground from then on), moved
+    lying against the front wall at action 60: the wall must still end the episode."""
+    env, robot = world
+    fold, _ = fold_legs_at(robot, 30, [])
+    lying_at_wall = lambda start: (TRACK.track_length / 2 - 0.15, start[1], start[2] - 0.25)  # noqa: E731
+    move = teleports(robot, {60: (lying_at_wall, LEVEL)})
+
+    def policy(obs):
+        fold(obs)
+        return move(obs)
+
+    params = dataclasses.replace(EPISODE, end_on_body_contact=False)
+    m = run_episode(robot, env, policy, DT, params)
+    assert m.body_contact_detection_list[59] is True
+    assert m.end_reason == EndReason.WALL
+    assert len(m.body_contact_detection_list) == 61
 
 
 def wall_positions():

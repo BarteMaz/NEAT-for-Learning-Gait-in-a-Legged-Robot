@@ -7,13 +7,16 @@ Contract (agreed 2026-12-03):
   as written on Windows, are skipped), species count per generation from speciation.csv, the best
   genome of every generation; a missing file fails and names it; differing generation counts fail,
 - find_runs matches glob patterns on directory names; a pattern matching nothing fails,
+  (2026-12-05) runs live in series directories results/<series>/<run>/: find_runs searches the
+  given series directories together and fails on a series directory that does not exist,
 - group_runs groups by run name, seeds in order,
 - replay_best_genomes re-simulates every best genome (each key once); on the same machine the
   replayed fitness equals the saved one exactly; the records are cached in best_metrics.csv and
   the cache is reused only if it lists the same genome keys,
 - the figures: one fitness panel per variant, shared panels for structure and replay; at most
-  8 variants; save_figure writes PDF and PNG; summary has one row per run,
-- scripts/plot_runs.py writes the files into figures/<out>/.
+  8 variants; save_figure writes PDF and PNG; summary has one row per run; the shared-axis fitness
+  figure (2026-12-04) only for variants with the same fitness function, else ValueError,
+- scripts/plot_runs.py takes the runs from --series (one or more) and writes the files into figures/<out>/.
 A real run is made once per module with train.py (6 genomes, 3 generations, 0.5 s episodes).
 """
 
@@ -39,6 +42,7 @@ from neat_walking_robot.training.fitness import FitnessFunction
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATIONS = 3
+SERIES = "s1"
 
 
 def _load_script(name: str):
@@ -50,7 +54,7 @@ def _load_script(name: str):
 
 @pytest.fixture(scope="module")
 def results(tmp_path_factory) -> Path:
-    """results/ with two real runs: variant "a" (fitness distance_x_survival) seeds 1 and 2."""
+    """results/ with two real runs in series SERIES: variant "a" (fitness distance_x_survival) seeds 1 and 2."""
     root = tmp_path_factory.mktemp("project")
     neat_dir, train_dir = root / "configs" / "neat", root / "configs" / "train"
     neat_dir.mkdir(parents=True)
@@ -68,7 +72,7 @@ def results(tmp_path_factory) -> Path:
     train.NEAT_CONFIG_PATH = neat_dir
     for seed in (1, 2):
         args = argparse.Namespace(name="a", seed=seed, generations=GENERATIONS, workers=0, pop_size=None,
-                                  train_config="short.yaml", neat_config="small.ini")
+                                  train_config="short.yaml", neat_config="small.ini", series=SERIES)
         train.main(args)
         if "client" in evaluation._worker:
             p.disconnect(evaluation._worker["client"])
@@ -78,7 +82,7 @@ def results(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def runs(results):
-    return [load_run(d) for d in find_runs(results, ["a_*"])]
+    return [load_run(d) for d in find_runs([results / SERIES], ["a_*"])]
 
 
 # --- runs -----------------------------------------------------------------------------
@@ -130,10 +134,39 @@ def test_differing_generation_counts_fail(runs, tmp_path):
 
 
 def test_find_runs_by_pattern_and_fails_on_a_typo(results):
-    found = find_runs(results, ["a_1_*", "a_*"])
+    found = find_runs([results / SERIES], ["a_1_*", "a_*"])
     assert [d.name.split("_")[1] for d in found] == ["1", "2"]  # no duplicates, sorted
     with pytest.raises(FileNotFoundError, match="b_"):
-        find_runs(results, ["a_*", "b_*"])
+        find_runs([results / SERIES], ["a_*", "b_*"])
+
+
+def _series(root: Path, layout: dict[str, list[str]]) -> list[Path]:
+    """Empty run directories under root/<series>/ (find_runs looks only at names)."""
+    for series, names in layout.items():
+        for name in names:
+            (root / series / name).mkdir(parents=True)
+    return [root / series for series in layout]
+
+
+def test_find_runs_searches_the_given_series_together(tmp_path):
+    first, second = _series(tmp_path, {"x": ["F1_1_d", "U_1_d", "U_2_d"], "y": ["F1_2_d", "U_3_d"]})
+    _series(tmp_path, {"z": ["U_9_d"]})  # a series not asked for is not searched
+    assert [d.name for d in find_runs([first, second], ["U_*"])] == ["U_1_d", "U_2_d", "U_3_d"]
+    found = find_runs([first, second], ["F1_*"])
+    assert [(d.parent.name, d.name) for d in found] == [("x", "F1_1_d"), ("y", "F1_2_d")]
+    # a pattern needs a match in one of the series only
+    assert len(find_runs([first, second], ["U_*", "F1_2_*"])) == 4
+    # files next to the runs (e.g. baseline_data.json) are not runs
+    (first / "notes.json").write_text("{}")
+    assert len(find_runs([first], ["*"])) == 3
+
+
+def test_find_runs_fails_on_a_missing_series(tmp_path):
+    (existing,) = _series(tmp_path, {"x": ["U_1_d"]})
+    with pytest.raises(FileNotFoundError, match="typo_series"):
+        find_runs([existing, tmp_path / "typo_series"], ["U_*"])
+    with pytest.raises(FileNotFoundError, match="G_"):
+        find_runs([existing], ["G_*"])
 
 
 def test_group_runs_by_name(runs):
@@ -234,6 +267,22 @@ def test_structure_and_replay_figures_have_their_panels(runs):
     assert len([ax for ax in replayed.axes if ax.get_visible()]) == len(plots.REPLAY_PANELS)
 
 
+def test_shared_fitness_figure_draws_one_median_per_variant(runs):
+    renamed = [r.__class__(**{**r.__dict__, "name": "b"}) for r in runs]
+    fig = plots.plot_best_fitness_shared(group_runs(runs + renamed))
+    best_panel = fig.axes[0]
+    assert len(best_panel.get_lines()) == 2  # one median per variant, no seed lines
+    assert best_panel.get_shared_y_axes().joined(fig.axes[0], fig.axes[1])
+
+
+def test_shared_fitness_figure_refuses_different_fitness_functions(runs):
+    other = runs[0].training_config.__class__(**{**runs[0].training_config.__dict__,
+                                                 "fitness_function": FitnessFunction.DISTANCE})
+    renamed = runs[0].__class__(**{**runs[0].__dict__, "name": "b", "training_config": other})
+    with pytest.raises(ValueError, match="fitness"):
+        plots.plot_best_fitness_shared(group_runs([runs[0], renamed]))
+
+
 def test_more_variants_than_colors_fail(runs):
     groups = {str(i): runs for i in range(len(plots.COLORS) + 1)}
     with pytest.raises(ValueError):
@@ -262,7 +311,11 @@ def test_plot_runs_script_writes_into_figures(results, monkeypatch, tmp_path):
     monkeypatch.setattr(script, "RESULTS_PATH", results)
     monkeypatch.setattr(script, "FIGURES_PATH", tmp_path / "figures")
     monkeypatch.setattr(script, "PROJECT_ROOT", tmp_path)
-    script.main(argparse.Namespace(runs=["a_*"], out="cmp", replay=True, no_cache=False, workers=1))
+    with pytest.raises(FileNotFoundError, match="other_series"):
+        script.main(argparse.Namespace(series=["other_series"], runs=["a_*"], out="x", replay=False, no_cache=False,
+                                       workers=1))
+    script.main(argparse.Namespace(series=[SERIES], runs=["a_*"], out="cmp", replay=True, no_cache=False, workers=1))
     names = {f.name for f in (tmp_path / "figures" / "cmp").iterdir()}
-    assert names == {"best_fitness.pdf", "best_fitness.png", "best_structure.pdf", "best_structure.png",
-                     "best_replay.pdf", "best_replay.png", "summary.csv"}
+    assert names == {"best_fitness.pdf", "best_fitness.png", "best_fitness_shared.pdf", "best_fitness_shared.png",
+                     "best_structure.pdf", "best_structure.png", "best_replay.pdf", "best_replay.png",
+                     "summary.csv"}

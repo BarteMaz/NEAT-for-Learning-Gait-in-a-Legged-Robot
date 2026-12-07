@@ -1,4 +1,4 @@
-"""Loading the saved data of training runs (results/<run>/) for analysis.
+"""Loading the saved data of training runs (results/<series>/<run>/) for analysis.
 
 A run directory written by scripts/train.py holds everything needed here: the copy of the NEAT
 .ini, training_config.pkl, run_data.json, fitness_history.csv (best and mean fitness of every
@@ -96,17 +96,26 @@ def load_run(run_dir: Path) -> RunData:
     )
 
 
-def find_runs(results_dir: Path, patterns: list[str]) -> list[Path]:
-    """Run directories in results_dir whose names match any of the glob patterns, sorted by name.
+def find_runs(series_dirs: list[Path], patterns: list[str]) -> list[Path]:
+    """Run directories in the series directories (results/<series>/) whose names match any of the
+    glob patterns, sorted by name.
 
-    A pattern that matches nothing is an error: a typo must not silently drop a variant from a plot.
+    A pattern that matches nothing in all the series together is an error, and so is a series
+    directory that does not exist: a typo must not silently drop a variant from a plot.
+    Runs of different series trained with the same --name end up in one group (group_runs).
     """
-    directories = sorted(d for d in Path(results_dir).iterdir() if d.is_dir())
+    directories = []
+    for series_dir in series_dirs:
+        series_dir = Path(series_dir)
+        if not series_dir.is_dir():
+            raise FileNotFoundError(f"no series directory {series_dir}")
+        directories.extend(d for d in series_dir.iterdir() if d.is_dir())
     found = []
     for pattern in patterns:
         matched = [d for d in directories if fnmatch.fnmatch(d.name, pattern)]
         if not matched:
-            raise FileNotFoundError(f"no run directory in {results_dir} matches {pattern!r}")
+            searched = ", ".join(str(d) for d in series_dirs)
+            raise FileNotFoundError(f"no run directory in {searched} matches {pattern!r}")
         found.extend(d for d in matched if d not in found)
     return sorted(found, key=lambda d: d.name)
 

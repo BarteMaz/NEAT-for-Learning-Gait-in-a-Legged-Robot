@@ -8,7 +8,8 @@ and the NEAT series files since 2026-12-03 evening):
   (math.tanh, without the 2.5 scaling of neat-python's built-in `tanh`); the file is loaded with
   load_neat_config, which registers the custom activation (as train.py and replay.py do),
 - configs/neat/a1_02.ini (the 2026-12-03 series) is a1.ini with pop_size 200 and nothing else changed,
-- the NEAT series files (plan of 2026-12-03, claude/seria_neat_F1_plan_0312.md) are a1_02.ini with
+- the NEAT series files (plan of 2026-12-03 with the correction of 2026-12-04,
+  claude/seria_neat_F1_plan_0312.md) are a1_02.ini with
   only initial_connection, enabled_mutate_rate and compatibility_threshold changed, to the planned values,
 - make_policy(net) passes the observation to the network unchanged and returns its output,
 - init_worker builds its own DIRECT server from the TrainingConfig,
@@ -117,14 +118,15 @@ def test_a1_02_differs_from_a1_only_in_the_population_size():
     assert series == base
 
 
-# NEAT series on F1 (plan of 2026-12-03): (initial_connection, enabled_mutate_rate, compatibility_threshold)
+# NEAT series on F1 (plan of 2026-12-03, thresholds of U and PD25 corrected 2026-12-04):
+# (initial_connection, enabled_mutate_rate, compatibility_threshold)
 NEAT_SERIES = {
     "U_t30.ini": ("unconnected", 0.0, 3.0),
-    "U_t12.ini": ("unconnected", 0.0, 1.2),
+    "U_t18.ini": ("unconnected", 0.0, 1.8),
     "FD_t30.ini": ("full_direct", 0.0, 3.0),
     "FD_t11.ini": ("full_direct", 0.0, 1.1),
     "PD25_t30.ini": ("partial_direct 0.25", 0.0, 3.0),
-    "PD25_t11.ini": ("partial_direct 0.25", 0.0, 1.1),
+    "PD25_t18.ini": ("partial_direct 0.25", 0.0, 1.8),
 }
 
 

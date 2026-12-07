@@ -1,5 +1,6 @@
 from neat_walking_robot.analysis.plots import (
     plot_best_fitness,
+    plot_best_fitness_shared,
     plot_replay,
     plot_structure,
     save_figure,
@@ -36,6 +37,7 @@ __all__ = [
     "last_improvement",
     "load_run",
     "plot_best_fitness",
+    "plot_best_fitness_shared",
     "plot_replay",
     "plot_structure",
     "replay_best_genomes",

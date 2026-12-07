@@ -12,7 +12,7 @@ stance = np.zeros(4)
 
 stance += [1, 1, 0, 1]
 
-print(stance)
+print(int(False))
 
 
 

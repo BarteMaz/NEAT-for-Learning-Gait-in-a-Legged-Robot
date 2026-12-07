@@ -51,7 +51,7 @@ def main(arguments):
     now = datetime.now()
     date = now.strftime("%Y-%m-%d_%H-%M-%S")
 
-    results_path = RESULTS_PATH / f"{arguments.name}_{arguments.seed}_{date}"
+    results_path = RESULTS_PATH / arguments.series / f"{arguments.name}_{arguments.seed}_{date}"
     results_path.mkdir(parents=True, exist_ok=False)
 
     # read config
@@ -96,6 +96,7 @@ def main(arguments):
     run_end_time = perf_counter()
 
     run_data = {
+        "series": arguments.series,
         "name": arguments.name,
         "generations": arguments.generations,
         "num_workers": arguments.workers,
@@ -133,6 +134,7 @@ if __name__ == "__main__":
     parser.add_argument("--pop_size", type=int, default=None)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--name", type=str, default="a1_train")
+    parser.add_argument("--series", type=str, required=True, help="subdirectory of results/ for this run")
     args = parser.parse_args()
 
     main(args)
