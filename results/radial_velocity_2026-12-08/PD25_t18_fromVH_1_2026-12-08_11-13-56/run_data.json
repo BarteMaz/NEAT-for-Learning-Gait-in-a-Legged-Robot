@@ -1,0 +1,14 @@
+{
+  "series": "radial_velocity_2026-12-08",
+  "name": "PD25_t18_fromVH",
+  "generations": 100,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 2019.8943369000008,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "514ef96138425aa6db863b5c0d873c4c8fa61875",
+    "dirty": true
+  },
+  "restored_from": "velocity_2026-12-08/PD25_t18_1_2026-12-08_10-16-53/neat-checkpoint-100"
+}
