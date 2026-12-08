@@ -17,6 +17,17 @@ custom activation plain_tanh, so a saved run is reloaded with load_neat_config, 
 - checkpoints go to the run directory, not to the current working directory,
 - the serial mode (--workers 0 or 1) and the parallel mode give identical results,
 - the saved winner re-evaluates to exactly its saved fitness (determinism).
+- (2026-12-08) --restore <path relative to RESULTS_PATH> starts a NEW run (own directory, own YAML,
+  own .ini, own seed, all statistics) from the population of a checkpoint of another run; run_data.json
+  records the path ("restored_from", None for a run from scratch). A missing checkpoint fails before
+  the run directory is created. restore_population(checkpoint, neat_config, seed): generation 0; the
+  genomes and species (members, representatives) of the checkpoint; the new NEAT config, also for
+  the species (compatibility_threshold); species forget their fitness history (fitness_history empty,
+  created and last_improved 0, fitness None), because it was measured with the old fitness
+  function; innovation numbers and node keys continue after those of the checkpoint; the random state
+  comes from --seed, not from the checkpoint (same seed = same run); a .ini with other num_inputs,
+  num_outputs or feed_forward is refused (ValueError). --pop_size acts from the second generation
+  on: the first one is the population of the checkpoint.
 
 The script is not a package module, so it is loaded from its file path. RESULTS_PATH,
 TRAIN_CONFIG_PATH and NEAT_CONFIG_PATH are replaced in the loaded module: results go to a temporary
@@ -27,6 +38,7 @@ tests stay fast.
 
 import argparse
 import csv
+import gzip
 import importlib.util
 import json
 import multiprocessing as mp
@@ -122,14 +134,14 @@ def train(tmp_path, monkeypatch):
 
 
 def run(train, *, name="t", seed=3, generations=2, workers=0, pop_size=POP_SIZE,
-        train_config=TRAIN_CONFIG, neat_config=NEAT_CONFIG, series="s") -> Path:
+        train_config=TRAIN_CONFIG, neat_config=NEAT_CONFIG, series="s", restore=None) -> Path:
     """Runs main() and returns the new run directory (looked for in RESULTS_PATH/<series>/).
     Defaults match train.py's argparse defaults (--series has none: "s" here)."""
     results = train.RESULTS_PATH / series
     before = set(results.iterdir()) if results.exists() else set()
     args = argparse.Namespace(
         name=name, seed=seed, generations=generations, workers=workers, pop_size=pop_size,
-        train_config=train_config, neat_config=neat_config, series=series,
+        train_config=train_config, neat_config=neat_config, series=series, restore=restore,
     )
     train.main(args)
     if "client" in evaluation._worker:
@@ -225,6 +237,7 @@ def test_run_data_records_the_arguments(train):
     assert data["pop_size"] == POP_SIZE
     assert data["runtime"] > 0
     assert data["neat-python_version"]
+    assert data["restored_from"] is None
 
 
 # ---------------------------------------------------------------- statistics and genomes
@@ -276,6 +289,7 @@ def test_command_line_parses(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "--train_config" in result.stdout and "--neat_config" in result.stdout
     assert "--series" in result.stdout
+    assert "--restore" in result.stdout
 
 
 def test_missing_series_is_refused_before_training(tmp_path):
@@ -342,3 +356,132 @@ def test_serial_and_parallel_runs_are_identical(train, spawn, serial_workers):
         load_pickle(serial / "winner.pkl").fitness
         == load_pickle(parallel / "winner.pkl").fitness
     )
+
+
+# ---------------------------------------------------------------- restore (2026-12-08)
+
+CHECKPOINT_GENERATIONS = 6
+OLD_FITNESS = 100.0  # far above anything the episodes give: a kept history would mark every species stagnant
+
+
+def _fake_fitness(genomes, config):
+    """Deterministic and cheap: no simulation is needed to make a checkpoint."""
+    for _, genome in genomes:
+        genome.fitness = OLD_FITNESS + sum(c.weight for c in genome.connections.values()) % 1.0
+
+
+def make_checkpoint(directory: Path, ini: Path, seed: int = 0) -> Path:
+    """A run of CHECKPOINT_GENERATIONS generations with a fake fitness, checkpointed every generation."""
+    directory.mkdir(parents=True, exist_ok=True)
+    config = load_neat_config(ini)
+    population = neat.Population(config, seed=seed)
+    population.add_reporter(neat.Checkpointer(1, filename_prefix=f"{directory!s}/neat-checkpoint-"))
+    population.run(_fake_fitness, CHECKPOINT_GENERATIONS)
+    return directory / f"neat-checkpoint-{CHECKPOINT_GENERATIONS}"
+
+
+def read_checkpoint(path: Path):
+    with gzip.open(path) as f:
+        return pickle.load(f)
+
+
+@pytest.fixture
+def checkpoint(train):
+    """Checkpoint of a 6-member population (small.ini) inside RESULTS_PATH; returns (relative, absolute)."""
+    path = make_checkpoint(train.RESULTS_PATH / "old" / "run_1", train.NEAT_CONFIG_PATH / "small.ini")
+    return str(path.relative_to(train.RESULTS_PATH)).replace("\\", "/"), path
+
+
+def restored(train, path: Path, seed: int = 5, ini: str = NEAT_CONFIG, edit=None):
+    config = load_neat_config(train.NEAT_CONFIG_PATH / ini)
+    if edit is not None:
+        edit(config)
+    return train.restore_population(path, config, seed), config
+
+
+def test_restore_is_a_new_run_starting_from_the_checkpoint_population(train, checkpoint):
+    relative, path = checkpoint
+    saved_keys = set(read_checkpoint(path)[2])
+    run_dir = run(train, generations=2, restore=relative, series="new")
+    assert run_dir.parent.name == "new"
+    assert EXPECTED_FILES <= {f.name for f in run_dir.iterdir()}
+    data = json.loads((run_dir / "run_data.json").read_text(encoding="utf-8"))
+    assert data["restored_from"] == relative
+    best = load_pickle(run_dir / "most_fit_genomes.pkl")
+    assert best[0].key in saved_keys          # generation 0 = the genomes of the checkpoint
+    rows = read_rows(run_dir / "speciation.csv")
+    assert sum(int(x) for x in rows[0]) == 6  # the checkpoint population (small.ini)...
+    assert sum(int(x) for x in rows[1]) == POP_SIZE  # ...then --pop_size of the new run
+
+
+def test_restored_run_scores_with_its_own_fitness(train, checkpoint):
+    """The genomes come with the fake fitness (>= 100) of the old run: the new run re-evaluates them."""
+    relative, _ = checkpoint
+    run_dir = run(train, generations=1, restore=relative)
+    assert load_pickle(run_dir / "winner.pkl").fitness < OLD_FITNESS
+
+
+def test_missing_checkpoint_fails_before_the_run_directory_is_made(train):
+    with pytest.raises(FileNotFoundError):
+        run(train, restore="old/none/neat-checkpoint-10")
+    assert not (train.RESULTS_PATH / "s").exists()
+
+
+def test_restored_population_starts_at_generation_zero_with_the_saved_genomes(train, checkpoint):
+    _, path = checkpoint
+    generation, _, genomes, species_set, _ = read_checkpoint(path)
+    assert generation == CHECKPOINT_GENERATIONS
+    population, _ = restored(train, path)
+    assert population.generation == 0
+    assert set(population.population) == set(genomes)
+    assert set(population.species.species) == set(species_set.species)
+
+
+def test_species_forget_the_fitness_history_of_the_old_run(train, checkpoint):
+    _, path = checkpoint
+    assert any(s.fitness_history for s in read_checkpoint(path)[3].species.values())
+    population, _ = restored(train, path)
+    for species in population.species.species.values():
+        assert species.fitness_history == []
+        assert (species.created, species.last_improved) == (0, 0)
+        assert species.fitness is None and species.adjusted_fitness is None
+        assert species.members                  # members and representative are kept
+        assert species.representative is not None
+
+
+def test_species_use_the_new_neat_config(train, checkpoint):
+    _, path = checkpoint
+    population, _ = restored(train, path, edit=lambda c: setattr(c.species_set_config, "compatibility_threshold", 9.5))
+    assert population.species.species_set_config.compatibility_threshold == 9.5
+
+
+def test_node_keys_and_innovations_continue_after_the_checkpoint(train, checkpoint):
+    _, path = checkpoint
+    _, saved_config, genomes, _, _ = read_checkpoint(path)
+    population, config = restored(train, path)
+    assert config.genome_config.get_new_node_key({}) > max(max(g.nodes) for g in genomes.values())
+    saved_counter = saved_config.genome_config.innovation_tracker.global_counter
+    assert saved_counter > 0
+    assert population.reproduction.innovation_tracker.global_counter == saved_counter
+    assert config.genome_config.innovation_tracker is population.reproduction.innovation_tracker
+
+
+def _evolve(train, path, seed):
+    population, _ = restored(train, path, seed=seed)
+    population.run(_fake_fitness, 2)
+    return sorted((k, round(sum(c.weight for c in g.connections.values()), 12)) for k, g in population.population.items())
+
+
+def test_the_seed_of_the_new_run_decides_its_randomness(train, checkpoint):
+    """Same seed: the same continuation; another seed: another one (the random state of the
+    checkpoint is not used)."""
+    _, path = checkpoint
+    assert _evolve(train, path, 5) == _evolve(train, path, 5)
+    assert _evolve(train, path, 5) != _evolve(train, path, 6)
+
+
+@pytest.mark.parametrize("key, value", [("num_inputs", 34), ("num_outputs", 13), ("feed_forward", False)])
+def test_a_neat_config_that_does_not_fit_the_genomes_is_refused(train, checkpoint, key, value):
+    _, path = checkpoint
+    with pytest.raises(ValueError, match=key):
+        restored(train, path, edit=lambda c: setattr(c.genome_config, key, value))

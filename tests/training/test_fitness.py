@@ -27,6 +27,18 @@ holds only time_weight):
   of older runs, which have no such fields, loadable. Measured cases (doc
   claude/etap5_kara_wysokosci_0512.md): belly crawl 33 m at 0.126 m < crouch < low shuffle on the
   toes < walking upright.
+- (2026-12-08) `velocity_x_height` (VH) = sum over the executed actions of s_t * v_t, divided by
+  the PLANNED number of actions: the mean forward velocity of the episode counted only in actions
+  with a good posture (same s_t as DH). v_t = EpisodeMetrics.forward_velocity_list[t] (the base's
+  velocity along its own heading, mean over the action). No target velocity and no cap (user's
+  decision 2026-12-08): the score is linear in the velocity. Backward motion counts negative, so a
+  vibration back and forth scores 0. Posture and motion are coupled per action: velocity earned while
+  low or in body contact counts 0, standing high later does not bring it back (unlike DH). The three
+  lists must have the same length (zip strict).
+- (2026-12-08) `radial_velocity_x_height` (VR) = VH with the radial velocity
+  (EpisodeMetrics.radial_velocity_list: how fast the base moves away from the start, in any
+  direction) in place of the forward velocity. Walking in a circle around the start, spinning in place
+  and coming back score about 0; for an upright robot the score is the final distance / episode time.
 The functions are pure, so these tests need no simulator.
 """
 
@@ -45,7 +57,9 @@ from neat_walking_robot.training.fitness import (
     distance_x_height,
     distance_x_survival,
     episode_time,
+    radial_velocity_x_height,
     toes_total_path,
+    velocity_x_height,
 )
 
 T = 30.0  # episode length, as in the 2026-12-03 series
@@ -53,22 +67,27 @@ TOES = ("FR_toe", "FL_toe", "RR_toe", "RL_toe")
 WEIGHT = 0.05
 PARAMS = FitnessParams(time_weight=WEIGHT)
 ALL_FUNCTIONS = [distance, toes_total_path, episode_time, distance_and_time, distance_x_survival, distance_plus_time,
-                 distance_x_height]
+                 distance_x_height, velocity_x_height, radial_velocity_x_height]
 STEPS = 10  # planned actions of the made-up episodes below
 UPRIGHT = 0.30  # m, above height_high: s_t = 1
+VELOCITY = 0.2  # m/s, default forward velocity of the made-up actions
 
 
 def metrics(max_distance: float, duration: float = T, reason: EndReason = EndReason.TIME_LIMIT,
             toes_path_length: float = 0.0, episode_length: float = T, heights=None, contacts=None,
-            steps: int = STEPS) -> EpisodeMetrics:
-    """By default an upright robot without body contact in every one of the `steps` actions."""
+            steps: int = STEPS, velocities=None, radial=None) -> EpisodeMetrics:
+    """By default an upright robot without body contact, moving forward at VELOCITY, in every one of
+    the `steps` actions."""
     heights = [UPRIGHT] * steps if heights is None else list(heights)
     contacts = [False] * len(heights) if contacts is None else list(contacts)
+    velocities = [VELOCITY] * len(heights) if velocities is None else list(velocities)
+    radial = [VELOCITY] * len(heights) if radial is None else list(radial)
     return EpisodeMetrics(max_distance=max_distance, toes_path_length=toes_path_length,
                           duty_factor=dict.fromkeys(TOES, 0.6), touchdowns=dict.fromkeys(TOES, 10),
                           end_reason=reason, episode_length=episode_length, duration=duration,
                           number_of_steps=steps, body_contact_detection_list=contacts,
-                          body_height_list=heights)
+                          body_height_list=heights, forward_velocity_list=velocities,
+                          radial_velocity_list=radial)
 
 
 # --- shared: the end reason costs nothing ---------------------------------------------
@@ -257,6 +276,161 @@ def test_dh_ranks_the_measured_cases():
     assert scores == sorted(scores)
 
 
+# --- VH: forward velocity weighted by the posture of the same action (2026-12-08) -----------
+
+def test_vh_upright_at_a_constant_velocity_is_that_velocity():
+    m = metrics(9.9, velocities=[0.35] * STEPS)
+    assert velocity_x_height(m, PARAMS) == pytest.approx(0.35)
+
+
+def test_vh_is_the_mean_of_the_velocities_when_upright():
+    v = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    assert velocity_x_height(metrics(1.0, velocities=v), PARAMS) == pytest.approx(0.45)
+
+
+@pytest.mark.parametrize("height, expected_s", [
+    (0.05, 0.0), (LOW, 0.0), (0.16, 0.25), (0.19, 0.5), (HIGH, 1.0), (0.40, 1.0),
+])
+def test_vh_ramp_of_the_height(height, expected_s):
+    m = metrics(1.0, heights=[height] * STEPS, velocities=[0.4] * STEPS)
+    assert velocity_x_height(m, PARAMS) == pytest.approx(0.4 * expected_s)
+
+
+def test_vh_posture_is_coupled_with_the_velocity_of_the_same_action():
+    """Fast and low (crawl) in the first half, standing high without motion in the second half:
+    nothing counts. DH gives the same episode half of its distance, VH gives 0."""
+    heights = [0.10] * 5 + [UPRIGHT] * 5
+    velocities = [1.0] * 5 + [0.0] * 5
+    m = metrics(5.0 / 60, heights=heights, velocities=velocities)
+    assert velocity_x_height(m, PARAMS) == 0.0
+    assert distance_x_height(m, PARAMS) > 0.0
+
+
+def test_vh_body_contact_zeroes_only_its_own_actions():
+    contacts = [False, True, False, False, True, False, True, False, False, False]
+    m = metrics(1.0, contacts=contacts, velocities=[0.5] * STEPS)
+    assert velocity_x_height(m, PARAMS) == pytest.approx(0.5 * 0.7)
+
+
+def test_vh_backward_counts_negative_and_a_vibration_scores_zero():
+    assert velocity_x_height(metrics(1.0, velocities=[-0.3] * STEPS), PARAMS) == pytest.approx(-0.3)
+    vibration = [0.3, -0.3] * (STEPS // 2)
+    assert velocity_x_height(metrics(0.05, velocities=vibration), PARAMS) == pytest.approx(0.0)
+
+
+def test_vh_has_no_target_velocity_and_no_cap():
+    """User's decision 2026-12-08: a fast jump counts in full, the score is linear in the velocity."""
+    jump = [3.0] + [0.0] * (STEPS - 1)
+    assert velocity_x_height(metrics(1.0, velocities=jump), PARAMS) == pytest.approx(0.3)
+    slow, fast = (metrics(1.0, velocities=[v] * STEPS) for v in (1.0, 2.0))
+    assert velocity_x_height(fast, PARAMS) == pytest.approx(2 * velocity_x_height(slow, PARAMS))
+
+
+def test_vh_divides_by_the_planned_actions_not_by_the_ones_run():
+    """Moving at 1 m/s upright, then a fall after 4 of 10 planned actions: the 6 missing count as 0."""
+    m = metrics(1.0, heights=[UPRIGHT] * 4, velocities=[1.0] * 4, steps=STEPS, duration=4.0,
+                reason=EndReason.FALL)
+    assert velocity_x_height(m, PARAMS) == pytest.approx(0.4)
+
+
+def test_vh_thresholds_come_from_the_params():
+    m = metrics(1.0, heights=[0.20] * STEPS, velocities=[1.0] * STEPS)
+    assert velocity_x_height(m, FitnessParams(time_weight=0.05, height_low=0.10, height_high=0.30)) == \
+        pytest.approx(0.5)
+    assert velocity_x_height(m, FitnessParams(time_weight=0.05, height_low=0.20, height_high=0.40)) == 0.0
+
+
+def test_vh_ignores_the_max_distance_duration_toes_path_and_time_weight():
+    m1 = metrics(0.0, duration=30.0, toes_path_length=0.0, velocities=[0.4] * STEPS)
+    m2 = metrics(50.0, duration=3.0, toes_path_length=99.0, velocities=[0.4] * STEPS)
+    assert velocity_x_height(m1, PARAMS) == pytest.approx(velocity_x_height(m2, FitnessParams(time_weight=4.0)))
+
+
+def test_vh_rejects_lists_of_different_lengths():
+    """zip would cut the longer list silently and the score would be wrong."""
+    m = metrics(1.0, velocities=[0.4] * (STEPS - 1))
+    with pytest.raises(ValueError):
+        velocity_x_height(m, PARAMS)
+
+
+def test_vh_ranks_the_cases_from_the_design():
+    """Doc claude/etap5_predkosc_chwilowa_0812.md, section 1: crawling (low, body contact), vibrating
+    and standing score 0; walking upright scores above them, backward walking below."""
+    crawl = metrics(5.0, heights=[0.126] * STEPS, contacts=[n % 2 == 0 for n in range(STEPS)],
+                    velocities=[1.1] * STEPS)
+    vibration = metrics(0.05, velocities=[0.3, -0.3] * (STEPS // 2))
+    stand = metrics(0.0, velocities=[0.0] * STEPS)
+    walk = metrics(1.0, velocities=[0.4] * STEPS)
+    backward = metrics(1.0, velocities=[-0.4] * STEPS)
+    assert [velocity_x_height(m, PARAMS) for m in (crawl, vibration, stand)] == pytest.approx([0.0] * 3)
+    assert velocity_x_height(walk, PARAMS) > 0.0 > velocity_x_height(backward, PARAMS)
+
+
+# --- VR: radial velocity weighted by the posture of the same action (2026-12-08) ------------
+
+def test_vr_reads_the_radial_velocity_not_the_forward_one():
+    """Spinning walker (replay 2026-12-08): fast along its own heading, but not away from the start."""
+    m = metrics(0.8, velocities=[0.4] * STEPS, radial=[0.0] * STEPS)
+    assert velocity_x_height(m, PARAMS) == pytest.approx(0.4)
+    assert radial_velocity_x_height(m, PARAMS) == 0.0
+    m = metrics(0.8, velocities=[0.0] * STEPS, radial=[0.3] * STEPS)
+    assert radial_velocity_x_height(m, PARAMS) == pytest.approx(0.3)
+
+
+def test_vr_is_the_mean_radial_velocity_when_upright():
+    radial = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    assert radial_velocity_x_height(metrics(1.0, radial=radial), PARAMS) == pytest.approx(0.45)
+
+
+@pytest.mark.parametrize("height, expected_s", [
+    (0.05, 0.0), (LOW, 0.0), (0.16, 0.25), (0.19, 0.5), (HIGH, 1.0), (0.40, 1.0),
+])
+def test_vr_ramp_of_the_height(height, expected_s):
+    m = metrics(1.0, heights=[height] * STEPS, radial=[0.4] * STEPS)
+    assert radial_velocity_x_height(m, PARAMS) == pytest.approx(0.4 * expected_s)
+
+
+def test_vr_posture_is_coupled_with_the_velocity_of_the_same_action():
+    heights = [0.10] * 5 + [UPRIGHT] * 5
+    m = metrics(1.0, heights=heights, radial=[1.0] * 5 + [0.0] * 5)
+    assert radial_velocity_x_height(m, PARAMS) == 0.0
+
+
+def test_vr_body_contact_zeroes_only_its_own_actions():
+    contacts = [False, True, False, False, True, False, True, False, False, False]
+    m = metrics(1.0, contacts=contacts, radial=[0.5] * STEPS)
+    assert radial_velocity_x_height(m, PARAMS) == pytest.approx(0.5 * 0.7)
+
+
+def test_vr_coming_back_cancels_going_away():
+    """Out and back upright: the radial velocities add up to the final distance, 0."""
+    m = metrics(1.0, radial=[0.5] * (STEPS // 2) + [-0.5] * (STEPS // 2))
+    assert radial_velocity_x_height(m, PARAMS) == pytest.approx(0.0)
+
+
+def test_vr_has_no_target_velocity_and_no_cap():
+    slow, fast = (metrics(1.0, radial=[v] * STEPS) for v in (1.0, 2.0))
+    assert radial_velocity_x_height(fast, PARAMS) == pytest.approx(2 * radial_velocity_x_height(slow, PARAMS))
+
+
+def test_vr_divides_by_the_planned_actions_not_by_the_ones_run():
+    m = metrics(1.0, heights=[UPRIGHT] * 4, radial=[1.0] * 4, steps=STEPS, duration=4.0, reason=EndReason.FALL)
+    assert radial_velocity_x_height(m, PARAMS) == pytest.approx(0.4)
+
+
+def test_vr_thresholds_come_from_the_params():
+    m = metrics(1.0, heights=[0.20] * STEPS, radial=[1.0] * STEPS)
+    assert radial_velocity_x_height(m, FitnessParams(time_weight=0.05, height_low=0.10, height_high=0.30)) == \
+        pytest.approx(0.5)
+    assert radial_velocity_x_height(m, FitnessParams(time_weight=0.05, height_low=0.20, height_high=0.40)) == 0.0
+
+
+def test_vr_rejects_lists_of_different_lengths():
+    m = metrics(1.0, radial=[0.4] * (STEPS - 1))
+    with pytest.raises(ValueError):
+        radial_velocity_x_height(m, PARAMS)
+
+
 # --- registry, YAML names, params -----------------------------------------------------
 
 def test_registry_maps_every_fitness_function():
@@ -267,6 +441,8 @@ def test_registry_maps_every_fitness_function():
     assert FITNESS[FitnessFunction.F1] is distance_x_survival
     assert FITNESS[FitnessFunction.F2] is distance_plus_time
     assert FITNESS[FitnessFunction.DH] is distance_x_height
+    assert FITNESS[FitnessFunction.VH] is velocity_x_height
+    assert FITNESS[FitnessFunction.VR] is radial_velocity_x_height
     assert set(FITNESS) == set(FitnessFunction)
 
 
@@ -284,6 +460,8 @@ def test_every_enum_value_is_a_string(member):
     ("distance_x_survival", "F1"),
     ("distance_plus_time", "F2"),
     ("distance_x_height", "DH"),
+    ("velocity_x_height", "VH"),
+    ("radial_velocity_x_height", "VR"),
 ])
 def test_yaml_names_of_the_fitness_functions(value, member):
     assert FitnessFunction(value) is FitnessFunction[member]

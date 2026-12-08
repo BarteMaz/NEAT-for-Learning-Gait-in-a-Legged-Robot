@@ -25,6 +25,15 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
   and body_contact_detection_list whether any part other than the toes touches the ground. Both
   have exactly one entry per executed action, also when the episode ends on a wall, a tilt or a body
   contact (the last action is included); number_of_steps is the PLANNED number of actions,
+- (2026-12-08) forward_velocity_list: one entry per executed action, like the height (also the last
+  action before an end). Entry t = (change of the base's x, y during action t, from its position after
+  the previous action, or after reset for t = 0) projected on the body's heading (yaw after the action),
+  divided by k * dt: the mean velocity over the action, not a sample of getBaseVelocity. Forward is +x
+  of the body (yaw 0 right after reset); backward is negative, sideways 0,
+- (2026-12-08) radial_velocity_list: one entry per executed action. Entry t = (horizontal distance of
+  the base from the start after action t - the same distance after the previous action, 0 before the
+  first) / (k * dt): how fast the base moves away from the start, in any direction; the entries add up
+  to the final distance / (k * dt),
 - the body contact is detected whatever end_on_body_contact says; the flag decides only whether
   the contact ends the episode, and a wall ends it also while the body lies on the ground,
 - the same policy gives identical metrics twice,
@@ -436,7 +445,7 @@ def test_one_height_and_contact_entry_per_action_and_planned_steps(world):
     env, robot = world
     m = run_episode(robot, env, stand, DT, EPISODE)
     assert m.number_of_steps == N_ACTIONS
-    assert len(m.body_height_list) == len(m.body_contact_detection_list) == N_ACTIONS
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == N_ACTIONS
 
 
 def test_standing_robot_is_high_and_touches_only_with_the_toes(world):
@@ -509,7 +518,7 @@ def test_body_contact_end_records_its_last_action(world):
     policy, state = fold_legs_at(robot, 30, [])
     m = run_episode(robot, env, policy, DT, EPISODE)
     assert m.end_reason == EndReason.BODY_CONTACT
-    assert len(m.body_height_list) == len(m.body_contact_detection_list) == state["n"]
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == state["n"]
     assert m.body_contact_detection_list[-1] is True
     assert not any(m.body_contact_detection_list[:-1])
     assert m.number_of_steps == N_ACTIONS
@@ -521,7 +530,7 @@ def test_wall_end_records_its_last_action(world, end_on_body_contact):
     params = dataclasses.replace(EPISODE, end_on_body_contact=end_on_body_contact)
     m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, params)
     assert m.end_reason == EndReason.WALL
-    assert len(m.body_height_list) == len(m.body_contact_detection_list) == 31
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == 31
 
 
 def test_wall_ends_the_episode_also_while_the_body_lies_on_the_ground(world):
@@ -612,3 +621,101 @@ def test_episode_runs_in_the_robot_server(two_clients):
     finally:
         p.disconnect(alone)
     assert shared == reference
+
+
+# --- forward velocity per action (2026-12-08) ----------------------------------------------
+
+STEP = 0.2  # m, teleport: 0.2 / ACTION_TIME = 12 m/s during that action (the slow settling of the
+# standing robot, about 0.007 m/s, shifts its position before the teleport by a few mm: 0.2-0.3 m/s)
+JUMP_SPEED = STEP / ACTION_TIME
+QUARTER = (0, 0, math.pi / 2)  # facing +y
+
+
+def _others(velocities, *skip):
+    return [v for i, v in enumerate(velocities) if i not in skip]
+
+
+def test_standing_robot_has_almost_no_forward_velocity(world):
+    """Zero action: the robot only settles slowly (about 0.01 m/s, measured 2026-11-27)."""
+    env, robot = world
+    m = run_episode(robot, env, stand, DT, EPISODE)
+    assert max(abs(v) for v in m.forward_velocity_list) < 0.05
+
+
+@pytest.mark.parametrize("dx, dy, expected", [
+    (STEP, 0.0, JUMP_SPEED),      # forward
+    (-STEP, 0.0, -JUMP_SPEED),    # backward
+    (0.0, STEP, 0.0),             # sideways (left)
+    (0.0, -STEP, 0.0),            # sideways (right)
+])
+def test_velocity_is_the_change_of_position_along_the_heading(world, dx, dy, expected):
+    """Teleported (with no velocity) before action 30: getBaseVelocity stays about 0, the change of
+    position gives 12 m/s in that action only; the first entry is measured from the position after reset."""
+    env, robot = world
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(dx, dy), LEVEL)}), DT, EPISODE)
+    assert m.forward_velocity_list[30] == pytest.approx(expected, abs=0.5)
+    assert max(abs(v) for v in _others(m.forward_velocity_list, 30)) < 0.2
+
+
+@pytest.mark.parametrize("dx, dy, expected", [
+    (0.0, STEP, JUMP_SPEED),      # facing +y, moved along +y: forward
+    (0.0, -STEP, -JUMP_SPEED),    # backward
+    (STEP, 0.0, 0.0),             # moved along +x: sideways for this heading
+])
+def test_velocity_follows_the_heading_of_the_body(world, dx, dy, expected):
+    """Turned to face +y before action 30 (same place), moved before action 50 keeping the heading."""
+    env, robot = world
+    moves = {30: (shifted(0.0, 0.0), QUARTER), 50: (shifted(dx, dy), QUARTER)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, EPISODE)
+    assert m.forward_velocity_list[50] == pytest.approx(expected, abs=0.5)
+    assert max(abs(v) for v in _others(m.forward_velocity_list, 50)) < 0.2
+
+
+def test_forward_velocities_add_up_to_the_forward_displacement(world):
+    """Heading kept at 0: sum(v) * k * dt is the displacement along x (the sum telescopes)."""
+    env, robot = world
+    moves = {20: (shifted(0.1, 0.0), LEVEL), 50: (shifted(0.3, 0.0), LEVEL), 80: (shifted(0.25, 0.0), LEVEL)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, EPISODE)
+    final_x = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=robot.client_id)[0][0]
+    assert sum(m.forward_velocity_list) * ACTION_TIME == pytest.approx(final_x - robot.start_base_position[0], abs=1e-3)
+    assert 0.23 < sum(m.forward_velocity_list) * ACTION_TIME < 0.27
+
+
+# --- radial velocity per action (2026-12-08) -----------------------------------------------
+
+@pytest.mark.parametrize("dx, dy", [(STEP, 0.0), (-STEP, 0.0), (0.0, STEP), (0.0, -STEP)])
+def test_moving_away_from_the_start_in_any_direction_is_positive(world, dx, dy):
+    """Forward, backward and sideways all move the base 0.2 m away from the start: +12 m/s in that action."""
+    env, robot = world
+    m = run_episode(robot, env, teleports(robot, {30: (shifted(dx, dy), LEVEL)}), DT, EPISODE)
+    assert m.radial_velocity_list[30] == pytest.approx(JUMP_SPEED, abs=0.5)
+    assert max(abs(v) for v in _others(m.radial_velocity_list, 30)) < 0.2
+
+
+def test_coming_back_to_the_start_is_negative(world):
+    env, robot = world
+    moves = {30: (shifted(STEP, 0.0), LEVEL), 60: (shifted(0.0, 0.0), LEVEL)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, EPISODE)
+    assert m.radial_velocity_list[30] == pytest.approx(JUMP_SPEED, abs=0.5)
+    assert m.radial_velocity_list[60] == pytest.approx(-JUMP_SPEED, abs=0.5)
+
+
+def test_moving_around_the_start_at_the_same_distance_is_zero(world):
+    """From (0.2, 0) to (0, 0.2) relative to the start: same distance, so about 0 (the forward
+    velocity of that move is not 0: it moves along -x by 0.2 m)."""
+    env, robot = world
+    moves = {30: (shifted(STEP, 0.0), LEVEL), 60: (shifted(0.0, STEP), LEVEL)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, EPISODE)
+    assert abs(m.radial_velocity_list[60]) < 0.5
+    assert m.forward_velocity_list[60] == pytest.approx(-JUMP_SPEED, abs=0.5)
+
+
+def test_radial_velocities_add_up_to_the_final_distance(world):
+    env, robot = world
+    moves = {20: (shifted(0.1, 0.1), LEVEL), 50: (shifted(-0.3, 0.2), LEVEL), 80: (shifted(0.0, 0.25), QUARTER)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, EPISODE)
+    final = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=robot.client_id)[0]
+    start = robot.start_base_position
+    distance = math.hypot(final[0] - start[0], final[1] - start[1])
+    assert sum(m.radial_velocity_list) * ACTION_TIME == pytest.approx(distance, abs=1e-6)
+    assert 0.23 < distance < 0.27

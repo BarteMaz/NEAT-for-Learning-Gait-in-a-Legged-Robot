@@ -1,4 +1,5 @@
 import argparse
+import gzip
 import importlib.metadata
 import json
 import pickle
@@ -43,7 +44,47 @@ def git_info(repo_root: Path) -> dict:
     return {"commit": commit, "dirty": dirty}
 
 
+def restore_population(checkpoint: Path, neat_config: neat.Config, seed: int) -> neat.Population:
+    """Population of a checkpoint of another run as the start of a new run.
+
+    The new run has its own NEAT config, seed and generation counter (from 0). The genomes must stay
+    valid under the new config, so the number of inputs and outputs and the network type must be the
+    same. Species keep their members and representatives but forget their fitness history: it was
+    measured with the fitness function of the old run and would decide stagnation in the new one.
+    """
+    with gzip.open(checkpoint) as f:
+        _, saved_config, genomes, species_set, _ = pickle.load(f)
+
+    for name in ("num_inputs", "num_outputs", "feed_forward"):
+        saved, new = getattr(saved_config.genome_config, name), getattr(neat_config.genome_config, name)
+        if saved != new:
+            raise ValueError(f"NEAT config does not match the checkpoint: {name} = {new}, checkpoint has {saved}")
+
+    population = neat.Population(neat_config, (genomes, species_set, 0), seed=seed)
+
+    # neat-python keeps these counters in the config: with a new config they would start again and
+    # reuse innovation numbers and node keys that the genomes of the checkpoint already have
+    tracker = saved_config.genome_config.innovation_tracker
+    population.reproduction.innovation_tracker = tracker
+    neat_config.genome_config.innovation_tracker = tracker
+    neat_config.genome_config.node_indexer = saved_config.genome_config.node_indexer
+
+    # the species set was pickled with the species parameters of the old run (compatibility_threshold)
+    species_set.species_set_config = neat_config.species_set_config
+    for species in species_set.species.values():
+        species.created = 0
+        species.last_improved = 0
+        species.fitness = None
+        species.adjusted_fitness = None
+        species.fitness_history = []
+    return population
+
+
 def main(arguments):
+    checkpoint = None if arguments.restore is None else RESULTS_PATH / arguments.restore
+    if checkpoint is not None and not checkpoint.is_file():
+        raise FileNotFoundError(f"Checkpoint not found: {checkpoint}")
+
     # last git commit
     last_commit_hash = git_info(PROJECT_ROOT)
 
@@ -70,7 +111,10 @@ def main(arguments):
     if arguments.pop_size is not None:
         neat_config.pop_size = arguments.pop_size
 
-    population = neat.Population(neat_config, seed=arguments.seed)
+    if checkpoint is None:
+        population = neat.Population(neat_config, seed=arguments.seed)
+    else:
+        population = restore_population(checkpoint, neat_config, arguments.seed)
 
     stdout_reporter = neat.StdOutReporter(True)
     stats_reporter = neat.StatisticsReporter()
@@ -103,7 +147,8 @@ def main(arguments):
         "pop_size": neat_config.pop_size,
         "runtime": run_end_time - run_start_time,
         "neat-python_version" : importlib.metadata.version("neat-python"),
-        "last_commit_hash" : last_commit_hash
+        "last_commit_hash" : last_commit_hash,
+        "restored_from": arguments.restore,
     }
 
     # statistics
@@ -135,6 +180,8 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--name", type=str, default="a1_train")
     parser.add_argument("--series", type=str, required=True, help="subdirectory of results/ for this run")
+    parser.add_argument("--restore", type=str, default=None,
+                        help="checkpoint to start from, relative to results/: <series>/<run>/neat-checkpoint-<n>")
     args = parser.parse_args()
 
     main(args)

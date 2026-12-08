@@ -40,6 +40,51 @@ class EpisodeMetrics:
     number_of_steps: int
     body_contact_detection_list: list[bool]
     body_height_list: list[float]
+    forward_velocity_list: list[float]
+    radial_velocity_list: list[float]
+
+    def __str__(self) -> str:
+        if len(self.body_contact_detection_list) > 0:
+            contact_rate = sum(self.body_contact_detection_list) / len(self.body_contact_detection_list)
+        else:
+            contact_rate = float("nan")
+
+        if len(self.body_height_list) > 0:
+            mean_height = float(np.mean(self.body_height_list))
+        else:
+            mean_height = float("nan")
+
+        if len(self.forward_velocity_list) > 0:
+            mean_velocity = float(np.mean(self.forward_velocity_list))
+        else:
+            mean_velocity = float("nan")
+
+        if len(self.radial_velocity_list) > 0:
+            mean_radial_velocity = float(np.mean(self.radial_velocity_list))
+        else:
+            mean_radial_velocity = float("nan")
+
+        duty_factor = ""
+        for k, v in self.duty_factor.items():
+            duty_factor += f"{k}: {v:.2f}; "
+        touchdowns = ""
+        for k, v in self.touchdowns.items():
+            touchdowns += f"{k}: {v}; "
+
+        return (f"EpisodeMetrics(\n"
+                f"  max_distance: {self.max_distance:.2f}\n"
+                f"  toes_path_length: {self.toes_path_length:.2f}\n"
+                f"  duty_factor: {duty_factor}\n"
+                f"  touchdowns: {touchdowns}\n"
+                f"  end_reason: {self.end_reason.name}\n"
+                f"  episode_length: {self.episode_length:.2f}\n"
+                f"  duration: {self.duration:.2f}\n"
+                f"  number_of_steps: {self.number_of_steps}\n"
+                f"  body_contact_rate: {contact_rate:.2f}\n"
+                f"  mean_height: {mean_height:.2f}\n"
+                f"  mean_forward_velocity: {mean_velocity:.2f}\n"
+                f"  mean_radial_velocity: {mean_radial_velocity:.2f}\n"
+                f")")
 
 
 def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams) -> EpisodeMetrics:
@@ -55,11 +100,15 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     episode_duration = 0.0
     body_contact_detection_list = []
     body_height_list = []
+    forward_velocity_list = []
+    radial_velocity_list = []
     reason = None
 
 
     robot.reset()
     start_x, start_y = robot.start_base_position[0:2]
+    previous_x, previous_y = start_x, start_y
+    previous_distance = 0.0
     toes_position = robot.get_toes_world_position()
     stance = {}
     toes_states = {}
@@ -89,7 +138,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
         info = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=client_id)
         current_x, current_y, current_z = info[0]
-        roll, pitch = p.getEulerFromQuaternion(info[1])[0:2]
+        roll, pitch, yaw = p.getEulerFromQuaternion(info[1])
 
         # calculate distance from starting point
         current_distance = np.sqrt((current_x - start_x) ** 2 + (current_y - start_y) ** 2)
@@ -98,6 +147,17 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
         # register body height in current step
         body_height_list.append(current_z - env.get_ground_level(current_x, current_y))
+
+        # forward velocity: mean over the action (change of position, not a sample of getBaseVelocity),
+        # projected on the body's heading (yaw)
+        forward_velocity_list.append(
+            ((current_x - previous_x) * np.cos(yaw) + (current_y - previous_y) * np.sin(yaw)) / (params.k * dt)
+        )
+        previous_x, previous_y = current_x, current_y
+
+        # radial velocity: how fast the base moves away from the start during the action, in any direction
+        radial_velocity_list.append((current_distance - previous_distance) / (params.k * dt))
+        previous_distance = current_distance
 
         for toe_name, value in robot.get_toes_contact_points().items():
             stance[toe_name] += value
@@ -161,7 +221,9 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         duration=episode_duration,
         number_of_steps=action_number,
         body_contact_detection_list=body_contact_detection_list,
-        body_height_list=body_height_list
+        body_height_list=body_height_list,
+        forward_velocity_list=forward_velocity_list,
+        radial_velocity_list=radial_velocity_list,
     )
 
     return measurements

@@ -83,7 +83,8 @@ def results(tmp_path_factory) -> Path:
     train.NEAT_CONFIG_PATH = neat_dir
     for seed in (1, 2):
         args = argparse.Namespace(name="a", seed=seed, generations=GENERATIONS, workers=0, pop_size=None,
-                                  train_config="short.yaml", neat_config="small.ini", series=SERIES)
+                                  train_config="short.yaml", neat_config="small.ini", series=SERIES,
+                                  restore=None)
         train.main(args)
         if "client" in evaluation._worker:
             p.disconnect(evaluation._worker["client"])
@@ -262,7 +263,8 @@ def _metrics(heights, contacts, number_of_steps, distance=2.0):
     return EpisodeMetrics(max_distance=distance, toes_path_length=0.0, duty_factor=dict.fromkeys(toes, 0.5),
                           touchdowns=dict.fromkeys(toes, 0), end_reason=EndReason.TIME_LIMIT, episode_length=1.0,
                           duration=1.0, number_of_steps=number_of_steps,
-                          body_contact_detection_list=list(contacts), body_height_list=list(heights))
+                          body_contact_detection_list=list(contacts), body_height_list=list(heights),
+                          forward_velocity_list=[0.0] * len(heights), radial_velocity_list=[0.0] * len(heights))
 
 
 HEIGHTS = [0.05, 0.13, 0.19, 0.25, 0.40]

@@ -43,6 +43,24 @@ def distance_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> 
     height_factor = height_sum / metrics.number_of_steps
     return metrics.max_distance * height_factor
 
+def velocity_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
+    velocity_sum = 0.0
+    low = fitness_params.height_low
+    high = fitness_params.height_high
+    for velocity, height, contact in zip(metrics.forward_velocity_list, metrics.body_height_list,
+                                         metrics.body_contact_detection_list, strict=True):
+        velocity_sum += velocity * np.clip((height - low) / (high - low), 0.0, 1.0) * (not contact)
+    return velocity_sum / metrics.number_of_steps
+
+def radial_velocity_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
+    velocity_sum = 0.0
+    low = fitness_params.height_low
+    high = fitness_params.height_high
+    for velocity, height, contact in zip(metrics.radial_velocity_list, metrics.body_height_list,
+                                         metrics.body_contact_detection_list, strict=True):
+        velocity_sum += velocity * np.clip((height - low) / (high - low), 0.0, 1.0) * (not contact)
+    return velocity_sum / metrics.number_of_steps
+
 class FitnessFunction(Enum):
     DISTANCE = "distance"
     TOES_PATH = "toes_path"
@@ -51,6 +69,8 @@ class FitnessFunction(Enum):
     F1 = "distance_x_survival"
     F2 = "distance_plus_time"
     DH = "distance_x_height"
+    VH = "velocity_x_height"
+    VR = "radial_velocity_x_height"
 
 
 FITNESS = {
@@ -61,5 +81,7 @@ FITNESS = {
     FitnessFunction.F1: distance_x_survival,
     FitnessFunction.F2: distance_plus_time,
     FitnessFunction.DH: distance_x_height,
+    FitnessFunction.VH: velocity_x_height,
+    FitnessFunction.VR: radial_velocity_x_height,
 }
 
