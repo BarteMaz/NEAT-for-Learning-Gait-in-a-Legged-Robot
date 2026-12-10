@@ -26,11 +26,12 @@ def make_policy(net) -> Callable[[np.ndarray], list[float]]:
 def eval_genome(genome, config):
     episode_params: EpisodeParams = _worker["config"].episode_params
     fitness_params: FitnessParams = _worker["config"].fitness_params
+    seed = _worker["config"].seed
     dt = _worker["config"].simulation_data.dt
 
     net = neat.nn.FeedForwardNetwork.create(genome, config)
     policy = make_policy(net)
-    metrics = run_episode(_worker["robot"], _worker["env"], policy, dt, episode_params)
+    metrics = run_episode(_worker["robot"], _worker["env"], policy, dt, episode_params, seed)
 
     return FITNESS[_worker["config"].fitness_function](metrics, fitness_params)
 

@@ -2,9 +2,9 @@
 
 Contract (agreed 2026-11-28, changed 2026-12-02: the gait_scale section is gone, environment and
 episode are set directly in the file; configs/train_config.yaml is the default; changed 2026-12-03:
-the default file holds the settings of the 2026-12-02 distance runs, fitness params are only
-time_weight, every training YAML is checked, the F0/F1/F2 series files; the training YAML files
-live in configs/train/ since 2026-12-03 evening):
+the default file holds the settings of the 2026-12-02 distance runs, every training YAML is checked;
+the training YAML files live in configs/train/ since 2026-12-03 evening; 2026-12-10: time_weight and
+the F1/F2 series files removed, the diagnostic series files added):
 - load_training_config(path, seed) builds TrainingConfig from a YAML file with the sections
   simulation, environment, robot, episode, fitness; an unknown or missing section, an unknown key
   and an invalid enum value fail with an error instead of being ignored,
@@ -20,16 +20,22 @@ live in configs/train/ since 2026-12-03 evening):
 - configs/train/train_config.yaml holds the settings of the 2026-12-02 `distance` runs (commit 1a05e35):
   square flat arena 200 m with the start in the centre, episode 30 s, 480 Hz physics, k = 8, A1
   without overrides, fitness `distance`, end_on_body_contact false (crawling allowed),
-- fitness params: the file gives time_weight; the removed goal_bonus / penalty fail,
-- the series of 2026-12-03 (configs/train/tconfig_F0/F1/F2.yaml) differ only in fitness.function
-  (distance, distance_x_survival, distance_plus_time); all end on body contact, time_weight 0.05,
+- fitness params come from the file (height_low, height_high, goal_bonus; defaults when left out);
+  the removed time_weight and penalty fail,
 - (2026-12-07) configs/train/tconfig_height.yaml: fitness distance_x_height with height_low 0.13 and
-  height_high 0.25 from the file, end_on_body_contact false; otherwise the same as the F1 series
-  file; fitness params without the height keys get the FitnessParams defaults,
+  height_high 0.25 from the file, end_on_body_contact false,
+- (2026-12-10) diagnostic series: fr_toe, fl_toe, rr_toe, rl_toe, front_toes, rear_toes.yaml are
+  all_toes.yaml (fixed trunk 1 m up, episode 10 s; scores all four toes, toes_path) with only
+  fitness.function changed to the path of that toe or pair,
 - calculate_stride_params(h, v, g) stays as a helper for choosing episode_time and arena size
   (Alexander 1976): stride_length = 2.3 * h * Fr**0.3, Fr = v**2 / (g * h), duration = length / v,
 - every YAML in configs/train/ loads, and a rough terrain in it fits through the GUI shared
   memory (at most 8 MiB of float32 heights), so its runs can be replayed.
+- (2026-12-10) episode.goal is optional (absent = no goal task); present, it must be a mapping with the
+  fields of GoalParams, checked like the other sections (ValueError naming the problem) and against the
+  arena while loading (goal distance, start inside the goal area). A fitness function that needs the goal
+  task (GOAL_FITNESS) without episode.goal fails while loading. configs/train/tconfig_goal.yaml: GP with
+  goal_bonus 0.05 and goals 3 m apart in a straight line.
 """
 
 from pathlib import Path
@@ -47,6 +53,7 @@ from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import config as cfg
 from neat_walking_robot.training.fitness import FitnessFunction
+from neat_walking_robot.training.goals import GoalParams
 
 G = 9.81
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -136,7 +143,7 @@ def test_default_keeps_the_episode_and_arena_of_the_2026_12_02_runs(default):
 def test_training_files_are_found():
     """An empty TRAINING_YAMLS (wrong folder) would silently skip every test parametrized with it."""
     names = {path.name for path in TRAINING_YAMLS}
-    assert {"train_config.yaml", "tconfig_F0.yaml", "tconfig_F1.yaml", "tconfig_F2.yaml", "tconfig_height.yaml"} <= names
+    assert {"train_config.yaml", "all_toes.yaml", "fr_toe.yaml", "tconfig_height.yaml"} <= names
 
 
 @pytest.mark.parametrize("path", TRAINING_YAMLS, ids=lambda path: path.name)
@@ -278,7 +285,7 @@ def test_environment_without_type_fails(load_modified):
 
 
 def test_default_has_no_body_contact_criterion(default):
-    """As in the 2026-12-02 distance runs; the F0/F1/F2 series turns it on in its own files."""
+    """As in the 2026-12-02 distance runs."""
     assert default.episode_params.end_on_body_contact is False
 
 
@@ -339,44 +346,18 @@ def test_list_overrides_become_tuples(load_modified):
     assert config.robot_spec == A1_ROBOT_SPEC
 
 
-def test_fitness_params_come_from_the_file(load_modified):
-    def change(raw):
-        raw["fitness"]["params"] = {"time_weight": 0.2}
-    assert load_modified(change).fitness_params.time_weight == pytest.approx(0.2)
-
-
-@pytest.mark.parametrize("params", [{"goal_bonus": 2.0, "penalty": 1.0}, {"time_weight": 0.05, "penalty": 1.0}])
+@pytest.mark.parametrize("params", [{"time_weight": 0.05}, {"penalty": 1.0}])
 def test_removed_fitness_params_fail(load_modified, params):
-    """An old file with goal_bonus / penalty must fail, not run with silently ignored keys."""
+    """An old file with time_weight / penalty must fail, not run with silently ignored keys."""
     def change(raw):
         raw["fitness"]["params"] = params
     with pytest.raises((TypeError, ValueError)):
         load_modified(change)
 
 
-SERIES = {"tconfig_F0.yaml": "distance", "tconfig_F1.yaml": "distance_x_survival",
-          "tconfig_F2.yaml": "distance_plus_time"}
-
-
 def _series_raw(name: str) -> dict:
     with open(TRAIN_CONFIGS / name, encoding="utf-8") as f:
         return yaml.safe_load(f)
-
-
-@pytest.mark.parametrize("name, function", SERIES.items())
-def test_series_file_uses_its_fitness_function_and_ends_on_body_contact(name, function):
-    config = cfg.load_training_config(TRAIN_CONFIGS / name, seed=0)
-    assert config.fitness_function == FitnessFunction(function)
-    assert config.episode_params.end_on_body_contact is True
-    assert config.fitness_params.time_weight == pytest.approx(0.05)
-
-
-def test_series_files_differ_only_in_the_fitness_function():
-    """One change at a time: environment, robot, simulation and episode are the same in F0, F1, F2."""
-    raws = [_series_raw(name) for name in SERIES]
-    for raw in raws:
-        raw["fitness"].pop("function")
-    assert raws[0] == raws[1] == raws[2]
 
 
 def test_height_file_uses_distance_x_height_without_the_contact_end():
@@ -387,25 +368,32 @@ def test_height_file_uses_distance_x_height_without_the_contact_end():
     assert config.fitness_params.height_high == pytest.approx(0.25)
 
 
-def test_height_file_differs_from_the_f1_file_only_in_fitness_and_contact_end():
-    """One series = one change: arena, robot, simulation and episode length as in the F1 series."""
-    height, f1 = _series_raw("tconfig_height.yaml"), _series_raw("tconfig_F1.yaml")
-    for raw in (height, f1):
-        raw.pop("fitness")
-        raw["episode"].pop("end_on_body_contact")
-    assert height == f1
-
-
 def test_height_params_come_from_the_file_and_default_when_left_out(load_modified):
     def given(raw):
-        raw["fitness"]["params"] = {"time_weight": 0.05, "height_low": 0.1, "height_high": 0.3}
+        raw["fitness"]["params"] = {"height_low": 0.1, "height_high": 0.3}
 
     def left_out(raw):
-        raw["fitness"]["params"] = {"time_weight": 0.05}
+        raw["fitness"]["params"] = {}
     params = load_modified(given).fitness_params
     assert (params.height_low, params.height_high) == (pytest.approx(0.1), pytest.approx(0.3))
     params = load_modified(left_out).fitness_params
     assert (params.height_low, params.height_high) == (pytest.approx(0.13), pytest.approx(0.25))
+
+
+DIAGNOSTIC = {"fr_toe.yaml": "FR_toe_path", "fl_toe.yaml": "FL_toe_path", "rr_toe.yaml": "RR_toe_path",
+              "rl_toe.yaml": "RL_toe_path", "front_toes.yaml": "front_toes_path", "rear_toes.yaml": "rear_toes_path"}
+
+
+def test_diagnostic_files_are_the_all_toes_file_with_their_own_toes():
+    """One change at a time: every diagnostic series differs from all_toes.yaml only in the scored toes."""
+    base = _series_raw("all_toes.yaml")
+    assert base["fitness"]["function"] == "toes_path"
+    assert base["robot"]["overrides"] == {"use_fixed_base": True, "start_height": 1.0}
+    assert base["episode"]["episode_time"] == 10
+    for name, function in DIAGNOSTIC.items():
+        raw = _series_raw(name)
+        assert raw["fitness"].pop("function") == function, name
+        assert raw == {**base, "fitness": {k: v for k, v in base["fitness"].items() if k != "function"}}, name
 
 
 # --- errors instead of silent mistakes ---------------------------------------------
@@ -471,3 +459,57 @@ def test_invalid_value_is_still_rejected_by_the_dataclass(load_modified, where, 
         raw[where][key] = value
     with pytest.raises(ValueError):
         load_modified(change)
+
+
+
+# --- goal task (2026-12-10) ------------------------------------------------------------
+
+GOAL = {"distance": 3.0, "max_turn_angle": 0.5}
+
+
+def _change(**sections):
+    def change(raw):
+        for section, values in sections.items():
+            raw[section].update(values)
+    return change
+
+
+def test_goal_comes_from_the_file_with_the_other_episode_keys(load_modified, default):
+    assert default.episode_params.goal is None
+    # end_on_body_contact defaults to true, so false shows that the other keys are still read
+    loaded = load_modified(_change(episode={"goal": GOAL, "k": 4, "end_on_body_contact": False}))
+    assert loaded.episode_params.goal == GoalParams(**GOAL)
+    assert (loaded.episode_params.k, loaded.episode_params.end_on_body_contact) == (4, False)
+
+
+@pytest.mark.parametrize("goal, match", [
+    (None, "episode.goal"),                                  # empty `goal:`
+    ({"distance": 3.0, "max_turn_angel": 0.0}, "max_turn_angel"),
+    ({"distance": 3.0}, "max_turn_angle"),
+    ({"distance": 150.0, "max_turn_angle": 0.0}, "distance"),  # too far for the 200 m arena
+])
+def test_invalid_goal_fails_while_loading(load_modified, goal, match):
+    with pytest.raises(ValueError, match=match):
+        load_modified(_change(episode={"goal": goal}))
+
+
+def test_start_outside_the_goal_area_fails_while_loading(load_modified):
+    # 200 m arena: the start may lie up to 99.5 m from the centre, goals only up to 99 m
+    with pytest.raises(ValueError, match="start"):
+        load_modified(_change(environment={"start_pos": [99.2, 0.0]}, episode={"goal": GOAL}))
+
+
+def test_goal_fitness_needs_the_goal_task(load_modified):
+    with pytest.raises(ValueError, match="episode.goal"):
+        load_modified(_change(fitness={"function": "goal_progress_x_height"}))
+    loaded = load_modified(_change(fitness={"function": "goal_progress_x_height"}, episode={"goal": GOAL}))
+    assert loaded.fitness_function == FitnessFunction.GP
+    # the goal task with another fitness function is allowed
+    assert load_modified(_change(episode={"goal": GOAL})).fitness_function == FitnessFunction.DISTANCE
+
+
+def test_goal_file_trains_gp_with_goals_ahead():
+    loaded = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
+    assert loaded.fitness_function == FitnessFunction.GP
+    assert loaded.episode_params.goal == GoalParams(distance=3.0, max_turn_angle=0.0)
+    assert loaded.fitness_params.goal_bonus == pytest.approx(0.05)

@@ -14,6 +14,12 @@ Posture (2026-12-07): every record also keeps the mean height of the trunk above
 the share of control steps with a body contact (a part other than the toes on the ground), both
 over the steps actually run, and the height score H of the fitness `distance_x_height`
 (see `height_score`), computed with the height thresholds of the run's own FitnessParams.
+
+Goal task (2026-12-10): episodes are run with the run's seed as the goal seed, as in training
+(evaluation.eval_genome), so a run with the goal task chases the same goals.
+
+Toe paths (2026-12-10): besides the total, every record keeps the path of each toe, so the symmetry
+of the toes in the diagnostic series (pairs, all four toes) can be read from the replay.
 """
 
 import csv
@@ -43,7 +49,11 @@ class ReplayRecord:
     replayed_fitness: float
     max_distance: float
     duration: float
-    toes_path_length: float
+    toes_path_length: float  # total of the four toes [m]
+    fr_toe_path: float  # path of every toe [m]
+    fl_toe_path: float
+    rr_toe_path: float
+    rl_toe_path: float
     end_reason: str
     mean_duty_factor: float
     touchdowns: int
@@ -75,7 +85,8 @@ def simulate_genomes(run, genomes) -> dict[int, tuple[EpisodeMetrics, float]]:
             if genome.key in results:
                 continue
             policy = make_policy(create_network(genome, run.neat_config))
-            metrics = run_episode(robot, env, policy, config.simulation_data.dt, config.episode_params)
+            metrics = run_episode(robot, env, policy, config.simulation_data.dt, config.episode_params,
+                                  goal_seed=config.seed)
             results[genome.key] = (metrics, fitness_function(metrics, config.fitness_params))
         return results
     finally:
@@ -109,7 +120,11 @@ def _record(generation: int, genome, metrics: EpisodeMetrics, fitness: float,
         replayed_fitness=float(fitness),
         max_distance=float(metrics.max_distance),
         duration=float(metrics.duration),
-        toes_path_length=float(metrics.toes_path_length),
+        toes_path_length=float(sum(metrics.toes_path_lengths.values())),
+        fr_toe_path=float(metrics.toes_path_lengths["FR_toe"]),
+        fl_toe_path=float(metrics.toes_path_lengths["FL_toe"]),
+        rr_toe_path=float(metrics.toes_path_lengths["RR_toe"]),
+        rl_toe_path=float(metrics.toes_path_lengths["RL_toe"]),
         end_reason=metrics.end_reason.name,
         mean_duty_factor=float(sum(duty) / len(duty)) if duty else math.nan,
         touchdowns=int(sum(metrics.touchdowns.values())),

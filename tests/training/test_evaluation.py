@@ -3,7 +3,8 @@
 Contract (agreed 2026-11-27; the phase inputs sin/cos were removed; changed 2026-12-03: plain_tanh,
 config loaded with load_neat_config, a1_02.ini for the F0/F1/F2 series; NEAT configs in configs/neat/
 and the NEAT series files since 2026-12-03 evening):
-- configs/neat/a1.ini: 33 inputs (exactly the robot observation), 12 outputs (one per moving joint)
+- configs/neat/a1.ini: 32 inputs (the robot's 30 values and the 2 of the goal task, 2026-12-10),
+  12 outputs (one per moving joint)
   with `plain_tanh`
   (math.tanh, without the 2.5 scaling of neat-python's built-in `tanh`); the file is loaded with
   load_neat_config, which registers the custom activation (as train.py and replay.py do),
@@ -12,6 +13,9 @@ and the NEAT series files since 2026-12-03 evening):
   claude/seria_neat_F1_plan_0312.md) are a1_02.ini with
   only initial_connection, enabled_mutate_rate and compatibility_threshold changed, to the planned values,
 - make_policy(net) passes the observation to the network unchanged and returns its output,
+- (2026-12-10) eval_genome runs the episode with the run's seed (TrainingConfig.seed) as the goal seed,
+  so every genome of every generation chases the same goals; without the goal task the network gets
+  the robot's observation followed by [0, 0],
 - init_worker builds its own DIRECT server from the TrainingConfig,
 - eval_genome returns a finite float and is deterministic: the same genome gives the same fitness twice,
 - a network with all weights and biases 0 outputs 0, i.e. zero joint velocities, so the robot
@@ -19,6 +23,7 @@ and the NEAT series files since 2026-12-03 evening):
 """
 
 import configparser
+import dataclasses
 import math
 from pathlib import Path
 
@@ -34,10 +39,11 @@ from neat_walking_robot.simulation import SimulationData
 from neat_walking_robot.training import evaluation
 from neat_walking_robot.training.episode import EpisodeParams
 from neat_walking_robot.training.fitness import FitnessFunction, FitnessParams
+from neat_walking_robot.training.goals import GOAL_OBSERVATION_SIZE
 
 NEAT_CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "neat"
 CONFIG_PATH = NEAT_CONFIGS / "a1.ini"
-OBS_LEN = 33
+OBS_LEN = 32
 
 TRAINING = evaluation.TrainingConfig(
     simulation_data=SimulationData(num_solver_iterations=60),  # non-default on purpose
@@ -48,7 +54,7 @@ TRAINING = evaluation.TrainingConfig(
     ),
     robot_spec=A1_ROBOT_SPEC,
     episode_params=EpisodeParams(episode_time=2.0, k=4),  # short: tests stay fast
-    fitness_params=FitnessParams(time_weight=0.05),
+    fitness_params=FitnessParams(),
     fitness_function=FitnessFunction.DISTANCE,
     neat_config_path=Path(CONFIG_PATH),
     seed=0,
@@ -88,7 +94,8 @@ def zero_genome(neat_config):
 
 def test_config_inputs_and_outputs_match_the_robot(worker, neat_config):
     robot = worker["robot"]
-    assert robot.get_observation().shape == (neat_config.genome_config.num_inputs,)
+    assert robot.get_observation().shape[0] + GOAL_OBSERVATION_SIZE == neat_config.genome_config.num_inputs
+    assert neat_config.genome_config.num_inputs == OBS_LEN
     assert neat_config.genome_config.num_outputs == len(robot.moving_joints)
 
 
@@ -207,7 +214,7 @@ def test_network_gets_exactly_the_robot_observation(worker, neat_config, monkeyp
 
     assert len(inputs) == len(observations) > 0
     for given, obs in zip(inputs, observations):
-        assert given == list(obs)
+        assert given == list(obs) + [0.0, 0.0]  # no goal task in TRAINING
 
 
 def test_eval_genome_is_a_finite_float_and_deterministic(worker, neat_config):
@@ -222,3 +229,20 @@ def test_zero_network_keeps_the_robot_in_place(worker, neat_config):
     """All weights and biases 0: tanh(0) = 0 = zero joint velocity, so no fall and about no distance."""
     fitness = evaluation.eval_genome(zero_genome(neat_config), neat_config)
     assert fitness == pytest.approx(0.0, abs=0.05)
+
+
+# --- goal task (2026-12-10) ---------------------------------------------------------
+
+def test_eval_genome_uses_the_run_seed_as_the_goal_seed(worker, neat_config, monkeypatch):
+    seen = []
+    real_run_episode = evaluation.run_episode
+
+    def spy(robot, env, policy, dt, params, goal_seed=0):
+        seen.append(goal_seed)
+        return real_run_episode(robot, env, policy, dt, params, goal_seed)
+
+    monkeypatch.setitem(worker, "config", dataclasses.replace(TRAINING, seed=17))
+    monkeypatch.setattr(evaluation, "run_episode", spy)
+    evaluation.eval_genome(first_genome(neat_config), neat_config)
+    evaluation.eval_genome(zero_genome(neat_config), neat_config)
+    assert seen == [17, 17]

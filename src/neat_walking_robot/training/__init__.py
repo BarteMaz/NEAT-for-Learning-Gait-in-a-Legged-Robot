@@ -23,6 +23,12 @@ from neat_walking_robot.training.fitness import (
     FitnessFunction,
     FITNESS
 )
+from neat_walking_robot.training.goals import (
+    GoalParams,
+    GoalTracker,
+    NoGoal,
+    create_goal_tracker
+)
 
 __all__ = [
     "EndReason",
@@ -30,10 +36,14 @@ __all__ = [
     "EpisodeParams",
     "FitnessParams",
     "FitnessFunction",
+    "GoalParams",
+    "GoalTracker",
+    "NoGoal",
     "TrainingConfig",
     "eval_genome",
     "eval_genomes",
     "FITNESS",
+    "create_goal_tracker",
     "init_worker",
     "load_run_config",
     "load_training_config",

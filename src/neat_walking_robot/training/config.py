@@ -16,8 +16,8 @@ from neat_walking_robot.environments import (
 from neat_walking_robot.robot import A1_ROBOT_SPEC, RobotSpec
 from neat_walking_robot.simulation import SimulationData
 from neat_walking_robot.training.episode import EpisodeParams
-from neat_walking_robot.training.fitness import FitnessParams, FitnessFunction
-
+from neat_walking_robot.training.fitness import GOAL_FITNESS, FitnessParams, FitnessFunction
+from neat_walking_robot.training.goals import GoalParams, GoalTracker
 
 @dataclass(frozen=True, kw_only=True)
 class TrainingConfig:
@@ -83,6 +83,27 @@ def _load_environment(section: dict) -> tuple[EnvironmentType, BaseEnvironmentDa
     env_data = data_type(**{key: value for key, value in env.items() if key in own_fields})
     return env_type, env_data
 
+def _load_goal(episode: dict, env_data: BaseEnvironmentData) -> GoalParams | None:
+    """Goal task from 'episode.goal'; None when the key is absent (task switched off).
+
+    The section must be a mapping with the fields of GoalParams (a typo or a missing required field
+    fails naming it). A GoalTracker is built once here, so a goal distance too large for the arena or
+    a start outside the area allowed for goals fails before the run starts, not in the first episode
+    of every worker.
+    """
+    if "goal" not in episode:
+        return None
+    section = episode["goal"]
+    if not isinstance(section, dict):
+        raise ValueError(f"'episode.goal' must be a mapping of goal parameters, got {section!r}")
+    _check_keys("episode.goal", section, {f.name for f in fields(GoalParams)})
+    _check_required("episode.goal", section, _required_fields(GoalParams))
+    goal_params = GoalParams(**section)
+    tracker = GoalTracker(goal_params, (env_data.track_length, env_data.track_width))
+    tracker.reset(env_data.start_pos, 0.0, seed=0)
+    return goal_params
+
+
 def load_training_config(path: Path, seed: int) -> TrainingConfig:
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
@@ -109,15 +130,22 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     robot_spec = replace(ROBOT_SPECS[robot["spec"]], **_lists_to_tuples(robot.get("overrides") or {}))
 
     episode = raw["episode"]
-    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact"})
+    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal"})
     _check_required("episode", episode, {"episode_time", "k"})
     # optional; a quoted "false" would be a non-empty string, i.e. true, so only a YAML bool is accepted
     if "end_on_body_contact" in episode and not isinstance(episode["end_on_body_contact"], bool):
         raise ValueError(f"'episode.end_on_body_contact' must be true or false, got {episode['end_on_body_contact']!r}")
-    episode_params = EpisodeParams(**episode)
+
+    # optional goal task: absent = switched off; checked against the arena before the run starts
+    goal_params = _load_goal(episode, env_data)
+    episode_params = EpisodeParams(**{key: value for key, value in episode.items() if key != "goal"}, goal=goal_params)
 
     fitness = raw["fitness"]
     _check_keys("fitness", fitness, {"function", "params"})
+    fitness_function = FitnessFunction(fitness["function"])
+    # a goal-based fitness without the goal task scores 0 for every genome: evolution without a signal
+    if fitness_function in GOAL_FITNESS and episode_params.goal is None:
+        raise ValueError(f"Fitness function '{fitness_function.value}' needs the goal task: add 'episode.goal'")
 
     return TrainingConfig(
         simulation_data=simulation_data,
@@ -126,7 +154,7 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
         robot_spec=robot_spec,
         episode_params=episode_params,
         fitness_params=FitnessParams(**fitness["params"]),
-        fitness_function=FitnessFunction(fitness["function"]),
+        fitness_function=fitness_function,
         neat_config_path=PROJECT_ROOT,
         seed=seed,
     )

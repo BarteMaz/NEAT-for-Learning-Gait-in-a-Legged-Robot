@@ -26,4 +26,4 @@ episode:
 
 fitness:
   function: distance
-  params: {time_weight: 0.05}
+  params: {}

@@ -5,12 +5,17 @@
 # and restore it afterwards; check that Windows Update has no restart scheduled.
 
 $runs = @(
-    @{ name = "U_t18"; config = "tconfig_height.yaml"; neat = "U_t18.ini" },
-    @{ name = "PD25_t18"; config = "tconfig_height.yaml"; neat = "PD25_t18.ini" }
+    @{ name = "FR_toe";     config = "fr_toe.yaml";     neat = "PD25_t18.ini" },
+    @{ name = "FL_toe";     config = "fl_toe.yaml";     neat = "PD25_t18.ini" },
+    @{ name = "RR_toe";     config = "rr_toe.yaml";     neat = "PD25_t18.ini" },
+    @{ name = "RL_toe";     config = "rl_toe.yaml";     neat = "PD25_t18.ini" },
+    @{ name = "FRONT_toes"; config = "front_toes.yaml"; neat = "PD25_t18.ini" },
+    @{ name = "REAR_toes";  config = "rear_toes.yaml";  neat = "PD25_t18.ini" },
+    @{ name = "ALL_toes";   config = "all_toes.yaml";   neat = "PD25_t18.ini" }
 )
-$series = "height_penalty_2026-12-07"   # subdirectory of results/ for all runs of this queue
+$series = "diagnostics_toes_2026-12-10"   # subdirectory of results/ for all runs of this queue
 $seeds = @(1, 2, 3)          # e.g. @(1, 2, 3) for several seeds per variant
-$generations = 100
+$generations = 150
 $workers = 12
 
 New-Item -ItemType Directory -Force -Path logs | Out-Null
