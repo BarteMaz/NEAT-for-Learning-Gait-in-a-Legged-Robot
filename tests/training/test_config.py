@@ -35,7 +35,7 @@ the F1/F2 series files removed, the diagnostic series files added):
   fields of GoalParams, checked like the other sections (ValueError naming the problem) and against the
   arena while loading (goal distance, start inside the goal area). A fitness function that needs the goal
   task (GOAL_FITNESS) without episode.goal fails while loading. configs/train/tconfig_goal.yaml: GP with
-  goal_bonus 0.05 and goals 3 m apart in a straight line.
+  goal_bonus 0.05 and goals 5 m apart in a straight line (3 m until 2026-12-11).
 """
 
 from pathlib import Path
@@ -511,5 +511,5 @@ def test_goal_fitness_needs_the_goal_task(load_modified):
 def test_goal_file_trains_gp_with_goals_ahead():
     loaded = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
     assert loaded.fitness_function == FitnessFunction.GP
-    assert loaded.episode_params.goal == GoalParams(distance=3.0, max_turn_angle=0.0)
+    assert loaded.episode_params.goal == GoalParams(distance=5.0, max_turn_angle=0.0)
     assert loaded.fitness_params.goal_bonus == pytest.approx(0.05)

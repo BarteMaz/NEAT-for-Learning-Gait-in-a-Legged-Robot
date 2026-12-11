@@ -6,10 +6,13 @@ directory is chosen (load_run_config is replaced by a function that records its 
 (2026-12-10) goal task: GoalMarkers wraps the policy; on the first action it draws the first `count`
 goals of the run's sequence (the same goals run_episode uses with the same seed) as visual-only markers;
 every reached goal turns green and the next one becomes current (red). Checked in a DIRECT server.
+(2026-12-11) FollowCamera wraps the policy: the camera follows the trunk from behind (third person,
+cameraYaw = heading - 90 deg, pitch -20 deg, 1.2 m); the key F switches following on and off.
 """
 
 import argparse
 import importlib.util
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -127,3 +130,35 @@ def test_goal_markers_draw_the_goals_of_the_episode_and_mark_the_reached_ones(go
                 replay.PENDING_COLOR, replay.PENDING_COLOR]
     for body, rgba in zip(markers.markers, expected, strict=True):
         assert color(body, client) == pytest.approx(tuple(rgba), abs=1e-3)
+
+
+# --- follow camera (2026-12-11) -----------------------------------------------------
+
+def test_third_person_camera_stands_behind_the_trunk():
+    replay = load_replay_module()
+    for heading, behind in [(0.0, (-1.0, 0.0)), (math.pi / 2, (0.0, -1.0)), (math.pi, (1.0, 0.0))]:
+        distance, yaw, pitch, target = replay.third_person_view((2.0, 3.0, 0.3), heading)
+        assert target == [2.0, 3.0, 0.3]
+        view = np.array(p.computeViewMatrixFromYawPitchRoll(target, distance, yaw, pitch, 0, 2)).reshape(4, 4, order="F")
+        eye = -np.linalg.inv(view[:3, :3]) @ view[:3, 3]
+        offset = (eye[:2] - [2.0, 3.0]) / np.linalg.norm(eye[:2] - [2.0, 3.0])
+        assert offset == pytest.approx(behind, abs=1e-6)
+        assert eye[2] > 0.3  # above the trunk, looking down
+
+
+def test_follow_camera_follows_and_f_switches_it(goal_world, client, monkeypatch):
+    replay = load_replay_module()
+    _, robot = goal_world
+    views, keys = [], [{}]
+    monkeypatch.setattr(replay.p, "resetDebugVisualizerCamera", lambda *args, **kw: views.append(args))
+    monkeypatch.setattr(replay.p, "getKeyboardEvents", lambda **kw: keys.pop(0) if keys else {})
+    camera = replay.FollowCamera(lambda obs: "action", robot, client)
+    assert camera(None) == "action"
+    position = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=client)[0]
+    assert len(views) == 1 and views[0][3] == pytest.approx(list(position))
+    keys.append({replay.FOLLOW_KEY: p.KEY_WAS_TRIGGERED})
+    camera(None)
+    assert len(views) == 1 and not camera.following
+    keys.append({replay.FOLLOW_KEY: p.KEY_WAS_TRIGGERED})
+    camera(None)
+    assert len(views) == 2 and camera.following

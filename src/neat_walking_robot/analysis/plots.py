@@ -210,7 +210,8 @@ SUMMARY_FIELDS = [
     "best_fitness", "last_improvement", "mean_fitness_last", "species_max", "species_last",
     *[f"best_{field}" for field in STRUCTURE_FIELDS],
     "best_max_distance", "best_duration", "best_end_reason",
-    "best_mean_height", "best_body_contact_share", "best_height_score", "fitness_mismatches",
+    "best_mean_height", "best_body_contact_share", "best_height_score", "best_goals_reached",
+    "best_mean_goal_progress", "fitness_mismatches",
 ]
 
 
@@ -241,6 +242,8 @@ def summary_rows(runs: list[RunData], replays: dict[Path, list[ReplayRecord]] | 
                 best_mean_height=records[-1].mean_height,
                 best_body_contact_share=records[-1].body_contact_share,
                 best_height_score=records[-1].height_score,
+                best_goals_reached=records[-1].goals_reached,
+                best_mean_goal_progress=records[-1].mean_goal_progress,
                 fitness_mismatches=fitness_mismatches(records),
             )
         rows.append(row)

@@ -23,10 +23,8 @@ episode:
   episode_time: 30
   k: 8
   end_on_body_contact: false
-  # goal task: first series with goals in a straight line ahead (curriculum step 0)
-  goal: {distance: 3.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}
+  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}
 
 fitness:
   function: goal_progress_x_height
-  # goal_bonus 0.05 per goal: walking straight at v scores about v * (1 + 10 * 0.05) over 30 s with 3 m goals
   params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25}

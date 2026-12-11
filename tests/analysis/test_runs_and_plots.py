@@ -23,7 +23,9 @@ Contract (agreed 2026-12-03):
   figure (2026-12-04) only for variants with the same fitness function, else ValueError,
 - scripts/plot_runs.py takes the runs from --series (one or more) and writes the files into figures/<out>/.
 - (2026-12-10) EpisodeMetrics keeps the path of every toe separately (toes_path_lengths); the record's
-  toes_path_length is their total, and the path of every toe has its own column. The best genomes are re-simulated with the run's seed as the goal
+  toes_path_length is their total, and the path of every toe has its own column. (2026-12-11) The
+  record also keeps goals_reached, the mean goal progress over the steps run and every toe's touchdowns
+  and duty factor; the summary adds the goals and the mean goal progress of the last best genome. The best genomes are re-simulated with the run's seed as the goal
   seed, as in training.
 A real run is made once per module with train.py (6 genomes, 3 generations, 0.5 s episodes).
 """
@@ -356,7 +358,9 @@ def test_fitness_mismatches_counts_differences():
                                    max_distance=0.0, duration=1.0, toes_path_length=0.0, fr_toe_path=0.0,
                                    fl_toe_path=0.0, rr_toe_path=0.0, rl_toe_path=0.0, end_reason="TIME_LIMIT",
                                    mean_duty_factor=0.5, touchdowns=0, mean_height=0.3, body_contact_share=0.0,
-                                   height_score=1.0)
+                                   height_score=1.0, goals_reached=0, mean_goal_progress=0.0, fr_touchdowns=0,
+                                   fl_touchdowns=0, rr_touchdowns=0, rl_touchdowns=0, fr_duty_factor=0.5,
+                                   fl_duty_factor=0.5, rr_duty_factor=0.5, rl_duty_factor=0.5)
     assert replay.fitness_mismatches([record(1.0, 1.0), record(1.0, 1.1), record(0.0, 0.0)]) == 1
 
 
@@ -441,13 +445,20 @@ def test_plot_runs_script_writes_into_figures(results, monkeypatch, tmp_path):
                      "summary.csv"}
 
 
-def test_record_keeps_the_path_of_every_toe_and_their_total():
+def test_record_keeps_the_toes_and_the_goals():
     metrics = dataclasses.replace(_metrics(HEIGHTS, [False] * 5, 5),
-                                  toes_path_lengths={"FR_toe": 1.0, "FL_toe": 2.0, "RR_toe": 3.5, "RL_toe": 4.0})
+                                  toes_path_lengths={"FR_toe": 1.0, "FL_toe": 2.0, "RR_toe": 3.5, "RL_toe": 4.0},
+                                  touchdowns={"FR_toe": 3, "FL_toe": 4, "RR_toe": 5, "RL_toe": 6},
+                                  duty_factor={"FR_toe": 0.1, "FL_toe": 0.2, "RR_toe": 0.3, "RL_toe": 0.4},
+                                  goal_progress_list=[0.1, 0.2, 0.3, 0.4, 0.5], goals_reached=2)
     genome = argparse.Namespace(key=7, fitness=1.0)
     record = replay._record(0, genome, metrics, 1.0, FitnessParams())
     assert record.toes_path_length == pytest.approx(10.5)
     assert (record.fr_toe_path, record.fl_toe_path, record.rr_toe_path, record.rl_toe_path) == (1.0, 2.0, 3.5, 4.0)
+    assert (record.fr_touchdowns, record.fl_touchdowns, record.rr_touchdowns, record.rl_touchdowns) == (3, 4, 5, 6)
+    assert (record.fr_duty_factor, record.fl_duty_factor, record.rr_duty_factor, record.rl_duty_factor) == \
+        (0.1, 0.2, 0.3, 0.4)
+    assert (record.goals_reached, record.mean_goal_progress) == (2, pytest.approx(0.3))
 
 
 def test_replay_uses_the_run_seed_as_the_goal_seed(runs, monkeypatch):

@@ -1,0 +1,32 @@
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: false
+  # goal task: first series with goals in a straight line ahead (curriculum step 0)
+  goal: {distance: 3.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}
+
+fitness:
+  function: goal_progress_x_height
+  # goal_bonus 0.05 per goal: walking straight at v scores about v * (1 + 10 * 0.05) over 30 s with 3 m goals
+  params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25}

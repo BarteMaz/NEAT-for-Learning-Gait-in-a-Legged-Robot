@@ -20,6 +20,10 @@ Goal task (2026-12-10): episodes are run with the run's seed as the goal seed, a
 
 Toe paths (2026-12-10): besides the total, every record keeps the path of each toe, so the symmetry
 of the toes in the diagnostic series (pairs, all four toes) can be read from the replay.
+
+Gait (2026-12-11): every record also keeps the goals reached, the mean progress towards the goal over
+the steps run (0 without the goal task) and, for every toe, the touchdowns and the duty factor (share
+of the steps run with the toe on the ground), for the gait criteria of the flat-terrain series.
 """
 
 import csv
@@ -60,6 +64,16 @@ class ReplayRecord:
     mean_height: float  # trunk above the ground, mean over the steps run [m]
     body_contact_share: float  # steps run with a body contact / steps run
     height_score: float  # H of distance_x_height, in [0, 1]
+    goals_reached: int
+    mean_goal_progress: float  # mean over the steps run [m/s], 0 without the goal task
+    fr_touchdowns: int
+    fl_touchdowns: int
+    rr_touchdowns: int
+    rl_touchdowns: int
+    fr_duty_factor: float  # share of the steps run with the toe on the ground
+    fl_duty_factor: float
+    rr_duty_factor: float
+    rl_duty_factor: float
 
 
 RECORD_FIELDS = [f.name for f in fields(ReplayRecord)]
@@ -113,6 +127,7 @@ def _record(generation: int, genome, metrics: EpisodeMetrics, fitness: float,
             fitness_params: FitnessParams) -> ReplayRecord:
     duty = metrics.duty_factor.values()
     heights, contacts = metrics.body_height_list, metrics.body_contact_detection_list
+    progress = metrics.goal_progress_list
     return ReplayRecord(
         generation=generation,
         genome_key=genome.key,
@@ -131,6 +146,16 @@ def _record(generation: int, genome, metrics: EpisodeMetrics, fitness: float,
         mean_height=float(sum(heights) / len(heights)) if heights else math.nan,
         body_contact_share=float(sum(contacts) / len(contacts)) if contacts else math.nan,
         height_score=float(height_score(metrics, fitness_params)),
+        goals_reached=int(metrics.goals_reached),
+        mean_goal_progress=float(sum(progress) / len(progress)) if progress else math.nan,
+        fr_touchdowns=int(metrics.touchdowns["FR_toe"]),
+        fl_touchdowns=int(metrics.touchdowns["FL_toe"]),
+        rr_touchdowns=int(metrics.touchdowns["RR_toe"]),
+        rl_touchdowns=int(metrics.touchdowns["RL_toe"]),
+        fr_duty_factor=float(metrics.duty_factor["FR_toe"]),
+        fl_duty_factor=float(metrics.duty_factor["FL_toe"]),
+        rr_duty_factor=float(metrics.duty_factor["RR_toe"]),
+        rl_duty_factor=float(metrics.duty_factor["RL_toe"]),
     )
 
 

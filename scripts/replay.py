@@ -1,8 +1,10 @@
 import argparse
+import math
 import time
 from pathlib import Path
 
 import neat
+import numpy as np
 import pybullet as p
 from neat_walking_robot.environments import BaseEnvironment, create_environment
 from neat_walking_robot.robot import Robot
@@ -106,6 +108,60 @@ class GoalMarkers:
         if index < len(self.markers):
             p.changeVisualShape(self.markers[index], -1, rgbaColor=color, physicsClientId=self.client_id)
 
+# follow camera: third person, behind and slightly above the trunk; F switches it on and off
+FOLLOW_KEY = ord("f")
+CAMERA_DISTANCE = 1.2  # m from the trunk
+CAMERA_PITCH = -20.0  # deg, looking slightly down
+CAMERA_SMOOTHING = 0.1  # share of the new heading and position taken per action (about 0.15 s at 60 Hz)
+
+
+def third_person_view(position: tuple[float, float, float], heading: float) -> tuple[float, float, float, list[float]]:
+    """Arguments of resetDebugVisualizerCamera for a camera behind a trunk heading `heading` [rad].
+
+    PyBullet puts the camera on the -y side of the target for cameraYaw = 0 deg and turns it with the
+    yaw, so the camera is behind a trunk heading along +x (heading 0) at cameraYaw = -90 deg.
+    """
+    return CAMERA_DISTANCE, math.degrees(heading) - 90.0, CAMERA_PITCH, list(position)
+
+
+class FollowCamera:
+    """Policy wrapper: the GUI camera follows the robot from behind (third person); F switches it on and off.
+
+    Following starts switched on. While it is off the mouse moves the camera as usual. The heading and the
+    target are smoothed, so the wobble of the trunk does not shake the view.
+    """
+
+    def __init__(self, policy, robot: Robot, client_id: int, following: bool = True):
+        self.policy = policy
+        self.robot = robot
+        self.client_id = client_id
+        self.following = following
+        self.direction: np.ndarray | None = None  # smoothed (cos, sin) of the heading
+        self.target: np.ndarray | None = None  # smoothed trunk position
+
+    def __call__(self, observation):
+        keys = p.getKeyboardEvents(physicsClientId=self.client_id)
+        if keys.get(FOLLOW_KEY, 0) & p.KEY_WAS_TRIGGERED:
+            self.following = not self.following
+            self.direction, self.target = None, None  # no smoothing from a stale view
+        if self.following:
+            self.follow()
+        return self.policy(observation)
+
+    def follow(self) -> None:
+        position, orientation = p.getBasePositionAndOrientation(self.robot.robot_id, physicsClientId=self.client_id)
+        heading = p.getEulerFromQuaternion(orientation)[2]
+        direction, target = np.array([math.cos(heading), math.sin(heading)]), np.array(position)
+        if self.direction is None:
+            self.direction, self.target = direction, target
+        else:
+            self.direction += CAMERA_SMOOTHING * (direction - self.direction)
+            self.target += CAMERA_SMOOTHING * (target - self.target)
+        smoothed_heading = math.atan2(self.direction[1], self.direction[0])
+        distance, yaw, pitch, look_at = third_person_view(tuple(self.target), smoothed_heading)
+        p.resetDebugVisualizerCamera(distance, yaw, pitch, look_at, physicsClientId=self.client_id)
+
+
 def main(arguments):
     # read run's training configuration and best genome
     run_dir = PROJECT_ROOT / "results" / arguments.series / arguments.run_name
@@ -135,6 +191,10 @@ def main(arguments):
     if training_config.episode_params.goal is not None:
         realtime_policy = GoalMarkers(realtime_policy, robot, env, training_config.episode_params.goal,
                                       training_config.seed, client)
+
+    # third person camera behind the robot, F switches following on and off
+    realtime_policy = FollowCamera(realtime_policy, robot, client)
+    print("F in the simulation window: the camera follows the robot on/off")
 
     # run episode
     metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, training_config.seed)
