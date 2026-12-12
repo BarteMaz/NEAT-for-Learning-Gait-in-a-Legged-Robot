@@ -5,7 +5,7 @@
 # and restore it afterwards; check that Windows Update has no restart scheduled.
 
 $runs = @(
-    @{ name = "GP_a45"; config = "tconfig_goal_a45.yaml"; neat = "PD25_t18.ini" }
+    @{ name = "GP_a30"; config = "tconfig_goal_a30.yaml"; neat = "PD25_t18.ini" }
 )
 $series = "flat_stage_1_2026-12-12"   # subdirectory of results/ for all runs of this queue
 $seeds = @(1, 2)          # e.g. @(1, 2, 3) for several seeds per variant

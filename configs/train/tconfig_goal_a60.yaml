@@ -22,8 +22,8 @@ robot:
 episode:
   episode_time: 30
   k: 8
-  end_on_body_contact: false            # pi/4
-  goal: {distance: 5.0, max_turn_angle: 0.785398, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True}
+  end_on_body_contact: false            # pi/3
+  goal: {distance: 5.0, max_turn_angle: 1.047197, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True}
 
 fitness:
   function: goal_progress_x_height
