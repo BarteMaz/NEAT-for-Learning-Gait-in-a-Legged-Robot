@@ -78,7 +78,9 @@ def results(tmp_path_factory) -> Path:
     ini = (REPO_ROOT / "configs" / "neat" / "a1_02.ini").read_text()
     ini = "\n".join("pop_size = 6" if line.startswith("pop_size") else line for line in ini.splitlines())
     (neat_dir / "small.ini").write_text(ini)
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "train" / "tconfig_height.yaml").read_text(encoding="utf-8"))
+    # the settings of the removed tconfig_height.yaml: tconfig_velocity.yaml with the fitness distance_x_height
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "train" / "tconfig_velocity.yaml").read_text(encoding="utf-8"))
+    raw["fitness"]["function"] = "distance_x_height"
     raw["episode"]["episode_time"] = 0.5
     (train_dir / "short.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
 

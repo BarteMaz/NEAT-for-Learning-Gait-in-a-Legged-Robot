@@ -8,6 +8,10 @@ goals of the run's sequence (the same goals run_episode uses with the same seed)
 every reached goal turns green and the next one becomes current (red). Checked in a DIRECT server.
 (2026-12-11) FollowCamera wraps the policy: the camera follows the trunk from behind (third person,
 cameraYaw = heading - 90 deg, pitch -20 deg, 1.2 m); the key F switches following on and off.
+(2026-12-12) --generation N replays the best genome of generation N (most_fit_genomes.pkl) instead of the
+winner; choose_genome also gives the generation of the winner (the last one whose best genome it is),
+because a run with new goals every generation is replayed with the goal seed of that generation
+(analysis.episode_goal_seed); a generation outside the run fails.
 """
 
 import argparse
@@ -162,3 +166,20 @@ def test_follow_camera_follows_and_f_switches_it(goal_world, client, monkeypatch
     keys.append({replay.FOLLOW_KEY: p.KEY_WAS_TRIGGERED})
     camera(None)
     assert len(views) == 2 and camera.following
+
+
+def test_choose_genome_takes_the_generation_or_the_winner(tmp_path):
+    import pickle
+    import types
+
+    replay = load_replay_module()
+    genomes = [types.SimpleNamespace(key=k) for k in (5, 8, 8, 9)]
+    (tmp_path / "most_fit_genomes.pkl").write_bytes(pickle.dumps(genomes))
+    winner, stranger = types.SimpleNamespace(key=8), types.SimpleNamespace(key=99)
+    assert replay.choose_genome(tmp_path, winner, None) == (winner, 2)  # the last generation it led
+    assert replay.choose_genome(tmp_path, stranger, None) == (stranger, 3)
+    for generation in range(4):
+        assert replay.choose_genome(tmp_path, winner, generation) == (genomes[generation], generation)
+    for generation in (-1, 4):
+        with pytest.raises(ValueError, match="outside"):
+            replay.choose_genome(tmp_path, winner, generation)

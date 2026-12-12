@@ -22,8 +22,10 @@ the F1/F2 series files removed, the diagnostic series files added):
   without overrides, fitness `distance`, end_on_body_contact false (crawling allowed),
 - fitness params come from the file (height_low, height_high, goal_bonus; defaults when left out);
   the removed time_weight and penalty fail,
-- (2026-12-07) configs/train/tconfig_height.yaml: fitness distance_x_height with height_low 0.13 and
-  height_high 0.25 from the file, end_on_body_contact false,
+- (2026-12-07) height thresholds height_low 0.13 and height_high 0.25 come from the file
+  (tconfig_height.yaml removed by the user 2026-12-11),
+- (2026-12-12) configs/train/tconfig_goal_a30.yaml (stage 1): tconfig_goal.yaml with goals turning by
+  up to 30 deg and new goals every generation,
 - (2026-12-10) diagnostic series: fr_toe, fl_toe, rr_toe, rl_toe, front_toes, rear_toes.yaml are
   all_toes.yaml (fixed trunk 1 m up, episode 10 s; scores all four toes, toes_path) with only
   fitness.function changed to the path of that toe or pair,
@@ -38,6 +40,8 @@ the F1/F2 series files removed, the diagnostic series files added):
   goal_bonus 0.05 and goals 5 m apart in a straight line (3 m until 2026-12-11).
 """
 
+import dataclasses
+import math
 from pathlib import Path
 
 import pytest
@@ -143,7 +147,7 @@ def test_default_keeps_the_episode_and_arena_of_the_2026_12_02_runs(default):
 def test_training_files_are_found():
     """An empty TRAINING_YAMLS (wrong folder) would silently skip every test parametrized with it."""
     names = {path.name for path in TRAINING_YAMLS}
-    assert {"train_config.yaml", "all_toes.yaml", "fr_toe.yaml", "tconfig_height.yaml"} <= names
+    assert {"train_config.yaml", "all_toes.yaml", "fr_toe.yaml", "tconfig_goal.yaml"} <= names
 
 
 @pytest.mark.parametrize("path", TRAINING_YAMLS, ids=lambda path: path.name)
@@ -360,12 +364,15 @@ def _series_raw(name: str) -> dict:
         return yaml.safe_load(f)
 
 
-def test_height_file_uses_distance_x_height_without_the_contact_end():
-    config = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_height.yaml", seed=0)
-    assert config.fitness_function == FitnessFunction.DH
-    assert config.episode_params.end_on_body_contact is False
-    assert config.fitness_params.height_low == pytest.approx(0.13)
-    assert config.fitness_params.height_high == pytest.approx(0.25)
+def test_stage_1_file_turns_by_30_degrees_with_new_goals_every_generation():
+    stage_0 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
+    stage_1 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal_a30.yaml", seed=0)
+    goal = stage_1.episode_params.goal
+    assert goal.max_turn_angle == pytest.approx(math.radians(30), abs=1e-6)
+    assert goal.new_goals_every_generation is True
+    assert dataclasses.replace(goal, max_turn_angle=0.0, new_goals_every_generation=False) == stage_0.episode_params.goal
+    assert stage_0.episode_params.goal.new_goals_every_generation is False
+    assert dataclasses.replace(stage_1, episode_params=stage_0.episode_params) == stage_0
 
 
 def test_height_params_come_from_the_file_and_default_when_left_out(load_modified):

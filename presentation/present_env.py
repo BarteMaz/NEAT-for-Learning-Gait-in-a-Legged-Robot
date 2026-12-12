@@ -42,16 +42,17 @@ ROUGH_ENV_DATA = RoughEnvironmentData(
 )
 
 SLOPE_ENV_DATA = SlopeEnvironmentData(
-    track_length= 6,
-    track_width= 3.0,
-    wall_height= 3.0,
+    track_length= 70.0,
+    track_width= 70.0,
+    wall_height= 9.0,
     wall_thickness= 0.25,
     ground_thickness= 0.20,
-    start_pos=(-2.0, 0.0),
+    start_pos=(0.0, 0.0),
     friction= 1.0,
     lowest_ground_point= 0.0,
     buffer_space=0.5,
-    incline=20
+    incline=10,
+    slope_range=20.0
 )
 
 # name, distance, yaw, pitch

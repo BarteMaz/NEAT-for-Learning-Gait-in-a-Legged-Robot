@@ -11,6 +11,8 @@ from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import make_policy, run_episode, FITNESS, load_run_config
 from neat_walking_robot.training.goals import GoalParams, GoalTracker
+from neat_walking_robot.training.config import load_pickle
+from neat_walking_robot.analysis import episode_goal_seed
 from neat_walking_robot.neat_setup import load_neat_config
 
 def realtime(policy, delay):
@@ -162,14 +164,33 @@ class FollowCamera:
         p.resetDebugVisualizerCamera(distance, yaw, pitch, look_at, physicsClientId=self.client_id)
 
 
+def choose_genome(run_dir: Path, winner, generation: int | None):
+    """(genome, its generation): the best genome of `generation` from most_fit_genomes.pkl, or for None
+    the winner and the last generation whose best genome it is (the last one if it is in none)."""
+    best_genomes = load_pickle(run_dir / "most_fit_genomes.pkl")
+    if generation is None:
+        generations = [i for i, g in enumerate(best_genomes) if g.key == winner.key]
+        return winner, generations[-1] if generations else len(best_genomes) - 1
+    if not 0 <= generation < len(best_genomes):
+        raise ValueError(f"--generation {generation} outside the run's 0-{len(best_genomes) - 1}")
+    return best_genomes[generation], generation
+
+
 def main(arguments):
     # read run's training configuration and best genome
     run_dir = PROJECT_ROOT / "results" / arguments.series / arguments.run_name
     training_config, winner, neat_conf_path = load_run_config(run_dir)
     neat_config = load_neat_config(neat_conf_path)
 
-    # create ANN from best genome
-    net = neat.nn.FeedForwardNetwork.create(winner, neat_config)
+    # genome: the winner, or with --generation the best genome of that generation (most_fit_genomes.pkl);
+    # the goal seed is the one its generation was trained with (the run's seed unless the run drew new
+    # goals every generation)
+    genome, generation = choose_genome(run_dir, winner, arguments.generation)
+    goal_seed = episode_goal_seed(training_config, generation)
+    print(f"Genome {genome.key}, best of generation {generation}, saved fitness {genome.fitness:.4f}, goal seed {goal_seed}")
+
+    # create ANN from the chosen genome
+    net = neat.nn.FeedForwardNetwork.create(genome, neat_config)
 
     # create policy that runs realtime
     dt = training_config.simulation_data.dt
@@ -190,14 +211,14 @@ def main(arguments):
     # goal task: the run's goals drawn on the ground and the reached ones marked live
     if training_config.episode_params.goal is not None:
         realtime_policy = GoalMarkers(realtime_policy, robot, env, training_config.episode_params.goal,
-                                      training_config.seed, client)
+                                      goal_seed, client)
 
     # third person camera behind the robot, F switches following on and off
     realtime_policy = FollowCamera(realtime_policy, robot, client)
     print("F in the simulation window: the camera follows the robot on/off")
 
     # run episode
-    metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, training_config.seed)
+    metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, goal_seed)
     p.disconnect(physicsClientId=client)
 
     # results
@@ -216,6 +237,8 @@ if __name__ == "__main__":
     parser.add_argument("--series", type=str, required=True, help="subdirectory of results/ holding the run")
     parser.add_argument("--run_name", type=str, required=True)
     parser.add_argument("--delay", type=int, default=1)
+    parser.add_argument("--generation", type=int, default=None,
+                        help="replay the best genome of this generation instead of the winner")
     args = parser.parse_args()
 
     main(args)

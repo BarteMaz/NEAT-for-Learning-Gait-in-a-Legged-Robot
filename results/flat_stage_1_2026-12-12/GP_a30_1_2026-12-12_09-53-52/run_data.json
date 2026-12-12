@@ -1,0 +1,14 @@
+{
+  "series": "flat_stage_1_2026-12-12",
+  "name": "GP_a30",
+  "generations": 300,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 8023.4247110999995,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "9625ed4bc17621be67ced4d1c7126fcf51eba42f",
+    "dirty": true
+  },
+  "restored_from": "flat_stage_0_2026-12-11/flat_stage_GP_1_2026-12-11_14-06-02/neat-checkpoint-300"
+}

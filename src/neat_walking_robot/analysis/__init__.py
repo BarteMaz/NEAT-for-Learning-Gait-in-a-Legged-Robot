@@ -9,6 +9,7 @@ from neat_walking_robot.analysis.plots import (
 )
 from neat_walking_robot.analysis.replay import (
     ReplayRecord,
+    episode_goal_seed,
     fitness_mismatches,
     height_score,
     replay_best_genomes,
@@ -26,11 +27,21 @@ from neat_walking_robot.analysis.structure import (
     genome_structure,
     structure_history,
 )
+from neat_walking_robot.analysis.validation import (
+    ValidationRecord,
+    best_candidate,
+    validate_genomes,
+    validation_seeds,
+    write_validation,
+)
 
 __all__ = [
     "GenomeStructure",
     "ReplayRecord",
     "RunData",
+    "ValidationRecord",
+    "best_candidate",
+    "episode_goal_seed",
     "find_runs",
     "fitness_mismatches",
     "genome_structure",
@@ -47,5 +58,8 @@ __all__ = [
     "save_figure",
     "structure_history",
     "summary_rows",
+    "validate_genomes",
+    "validation_seeds",
     "write_summary",
+    "write_validation",
 ]

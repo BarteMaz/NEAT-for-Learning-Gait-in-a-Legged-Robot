@@ -24,6 +24,11 @@ of the toes in the diagnostic series (pairs, all four toes) can be read from the
 Gait (2026-12-11): every record also keeps the goals reached, the mean progress towards the goal over
 the steps run (0 without the goal task) and, for every toe, the touchdowns and the duty factor (share
 of the steps run with the toe on the ground), for the gait criteria of the flat-terrain series.
+
+Goals of a generation (2026-12-12): a run with `new_goals_every_generation` trained every generation on
+its own goals (goal seed = generation_goal_seed(run seed, generation)), so the best genome of every
+generation is re-simulated with the goal seed of its generation (episode_goal_seed). A genome kept by
+elitism over several generations then gets one episode per generation, not one per key.
 """
 
 import csv
@@ -38,9 +43,11 @@ from neat_walking_robot.analysis.runs import load_run
 from neat_walking_robot.environments import create_environment
 from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
+from neat_walking_robot.training.config import TrainingConfig
 from neat_walking_robot.training.episode import EpisodeMetrics, run_episode
 from neat_walking_robot.training.evaluation import make_policy
 from neat_walking_robot.training.fitness import FITNESS, FitnessParams
+from neat_walking_robot.training.goals import generation_goal_seed
 
 CACHE_FILE = "best_metrics.csv"
 
@@ -85,8 +92,19 @@ def create_network(genome, neat_config: neat.Config):
     return neat.nn.RecurrentNetwork.create(genome, neat_config)
 
 
-def simulate_genomes(run, genomes) -> dict[int, tuple[EpisodeMetrics, float]]:
-    """(metrics, fitness) of every genome, keyed by genome key; one DIRECT server for all."""
+def episode_goal_seed(config: TrainingConfig, generation: int) -> int:
+    """Goal seed of the episodes of one generation in training (the run's seed unless the run drew new
+    goals every generation). Runs pickled before 2026-12-12 have no such field: the run's seed."""
+    goal = config.episode_params.goal
+    if goal is not None and getattr(goal, "new_goals_every_generation", False):
+        return generation_goal_seed(config.seed, generation)
+    return config.seed
+
+
+def simulate_episodes(run, jobs: list[tuple[object, int]]) -> dict[tuple[int, int], tuple[EpisodeMetrics, float]]:
+    """(metrics, fitness) of every (genome, goal seed) job, keyed by (genome key, goal seed); a job
+    repeated with the same key and seed is simulated once. One DIRECT server for all jobs; the run's
+    TrainingConfig decides everything else (environment, robot, episode, fitness)."""
     config = run.training_config
     client = p.connect(p.DIRECT)
     try:
@@ -95,16 +113,23 @@ def simulate_genomes(run, genomes) -> dict[int, tuple[EpisodeMetrics, float]]:
         robot = Robot(config.robot_spec, env.get_starting_pos(), client)
         fitness_function = FITNESS[config.fitness_function]
         results = {}
-        for genome in genomes:
-            if genome.key in results:
+        for genome, goal_seed in jobs:
+            if (genome.key, goal_seed) in results:
                 continue
             policy = make_policy(create_network(genome, run.neat_config))
             metrics = run_episode(robot, env, policy, config.simulation_data.dt, config.episode_params,
-                                  goal_seed=config.seed)
-            results[genome.key] = (metrics, fitness_function(metrics, config.fitness_params))
+                                  goal_seed=goal_seed)
+            results[genome.key, goal_seed] = (metrics, fitness_function(metrics, config.fitness_params))
         return results
     finally:
         p.disconnect(physicsClientId=client)
+
+
+def simulate_genomes(run, genomes) -> dict[int, tuple[EpisodeMetrics, float]]:
+    """(metrics, fitness) of every genome with the run's seed as the goal seed, keyed by genome key."""
+    seed = run.training_config.seed
+    results = simulate_episodes(run, [(genome, seed) for genome in genomes])
+    return {key: result for (key, _), result in results.items()}
 
 
 def height_score(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
@@ -186,11 +211,18 @@ def replay_best_genomes(run, use_cache: bool = True) -> list[ReplayRecord]:
         if records is not None and [r.genome_key for r in records] == keys:
             return records
 
-    results = simulate_genomes(run, run.best_genomes)
-    params = run.training_config.fitness_params
+    config = run.training_config
+    seeds = [episode_goal_seed(config, generation) for generation in range(len(run.best_genomes))]
+    if all(seed == config.seed for seed in seeds):
+        by_key = simulate_genomes(run, run.best_genomes)
+        results = [by_key[genome.key] for genome in run.best_genomes]
+    else:
+        by_job = simulate_episodes(run, list(zip(run.best_genomes, seeds)))
+        results = [by_job[genome.key, seed] for genome, seed in zip(run.best_genomes, seeds)]
+    params = config.fitness_params
     records = [
-        _record(generation, genome, *results[genome.key], params)
-        for generation, genome in enumerate(run.best_genomes)
+        _record(generation, genome, *result, params)
+        for generation, (genome, result) in enumerate(zip(run.best_genomes, results))
     ]
     _write_cache(cache, records)
     return records
