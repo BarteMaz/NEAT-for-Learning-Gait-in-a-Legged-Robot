@@ -25,5 +25,5 @@ episode:
   end_on_body_contact: false
 
 fitness:
-  function: distance_x_height
+  function: velocity_x_height
   params: {height_low: 0.13, height_high: 0.25}

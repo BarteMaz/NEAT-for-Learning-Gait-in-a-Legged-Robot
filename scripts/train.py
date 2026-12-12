@@ -9,6 +9,7 @@ from datetime import datetime
 from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
+from functools import partial
 
 import neat
 from neat_walking_robot.training import (
@@ -18,6 +19,7 @@ from neat_walking_robot.training import (
     init_worker,
     save_training_config_to_json,
     save_training_config_to_pickle,
+    generation_goal_seed
 )
 from neat_walking_robot.neat_setup import load_neat_config
 
@@ -116,6 +118,16 @@ def main(arguments):
     else:
         population = restore_population(checkpoint, neat_config, arguments.seed)
 
+    # new goal for every new population
+    goal_params = training_config.episode_params.goal
+    new_goals = goal_params is not None and goal_params.new_goals_every_generation
+
+    def current_goal_seed() -> int | None:
+        if not new_goals:
+            return None
+        return generation_goal_seed(training_config.seed, population.generation)
+
+
     stdout_reporter = neat.StdOutReporter(True)
     stats_reporter = neat.StatisticsReporter()
     checkpointer = neat.Checkpointer(generation_interval=10, time_interval_seconds=None, filename_prefix=f"{results_path!s}/neat-checkpoint-")
@@ -133,10 +145,19 @@ def main(arguments):
                 initargs=(training_config,),
                 seed=arguments.seed,
         ) as evaluator:
-            winner = population.run(evaluator.evaluate, arguments.generations)
+            def evaluate(genomes, config):
+                evaluator.eval_function = partial(eval_genome, goal_seed=current_goal_seed())
+                evaluator.evaluate(genomes, config)
+
+            winner = population.run(evaluate, arguments.generations)
     else:
         init_worker(training_config)
-        winner = population.run(eval_genomes, arguments.generations)
+
+        def evaluate_serial(genomes, config):
+            eval_genomes(genomes, config, current_goal_seed())
+
+        winner = population.run(evaluate_serial, arguments.generations)
+
     run_end_time = perf_counter()
 
     run_data = {

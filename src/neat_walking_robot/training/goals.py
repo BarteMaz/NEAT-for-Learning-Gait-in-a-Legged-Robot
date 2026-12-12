@@ -18,6 +18,7 @@ class GoalParams:
     max_turn_angle: float  # largest turn between consecutive segments [rad], 0 = straight line, pi = any direction
     reach_radius: float = 0.3  # a goal counts as reached when the base is this close to it [m]
     wall_margin: float = 1.0  # smallest distance between a goal and the fence [m]
+    new_goals_every_generation: bool = False
 
     def __post_init__(self):
         if self.distance <= 0:
@@ -166,3 +167,7 @@ def create_goal_tracker(params: GoalParams | None, arena_size: tuple[float, floa
     if params is None:
         return NoGoal()
     return GoalTracker(params, arena_size)
+
+def generation_goal_seed(run_seed: int, generation: int) -> int:
+    """Goal seed of one generation: shared by all genomes of the generation, different between runs."""
+    return run_seed * 100_000 + generation

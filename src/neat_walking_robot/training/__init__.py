@@ -27,7 +27,8 @@ from neat_walking_robot.training.goals import (
     GoalParams,
     GoalTracker,
     NoGoal,
-    create_goal_tracker
+    create_goal_tracker,
+    generation_goal_seed
 )
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "eval_genomes",
     "FITNESS",
     "create_goal_tracker",
+    "generation_goal_seed",
     "init_worker",
     "load_run_config",
     "load_training_config",
