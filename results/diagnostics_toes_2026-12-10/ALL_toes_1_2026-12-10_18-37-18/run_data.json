@@ -1,0 +1,14 @@
+{
+  "series": "diagnostics_toes_2026-12-10",
+  "name": "ALL_toes",
+  "generations": 150,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 1452.000045300003,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "4922959ec81420c3a32708e5fe2e0ec215b79f9e",
+    "dirty": true
+  },
+  "restored_from": null
+}

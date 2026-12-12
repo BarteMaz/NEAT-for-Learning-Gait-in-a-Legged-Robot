@@ -23,18 +23,19 @@ def init_worker(training_config: TrainingConfig):
 def make_policy(net) -> Callable[[np.ndarray], list[float]]:
     return lambda obs : net.activate(list(obs))
 
-def eval_genome(genome, config):
+def eval_genome(genome, config, goal_seed: int | None = None) -> float:
     episode_params: EpisodeParams = _worker["config"].episode_params
     fitness_params: FitnessParams = _worker["config"].fitness_params
+    seed = _worker["config"].seed if goal_seed is None else goal_seed
     dt = _worker["config"].simulation_data.dt
 
     net = neat.nn.FeedForwardNetwork.create(genome, config)
     policy = make_policy(net)
-    metrics = run_episode(_worker["robot"], _worker["env"], policy, dt, episode_params)
+    metrics = run_episode(_worker["robot"], _worker["env"], policy, dt, episode_params, seed)
 
     return FITNESS[_worker["config"].fitness_function](metrics, fitness_params)
 
 # for series evaluation
-def eval_genomes(genomes, config):
+def eval_genomes(genomes, config, goal_seed: int | None = None):
     for genome_id, genome in genomes:
-        genome.fitness = eval_genome(genome, config)
+        genome.fitness = eval_genome(genome, config, goal_seed)

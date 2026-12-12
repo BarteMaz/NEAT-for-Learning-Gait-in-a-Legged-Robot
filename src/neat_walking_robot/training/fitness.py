@@ -7,33 +7,45 @@ from neat_walking_robot.training.episode import EndReason, EpisodeMetrics
 
 @dataclass(frozen=True, kw_only=True)
 class FitnessParams:
-    time_weight: float
+    goal_bonus: float = 0.0
     height_low: float= 0.13
     height_high: float= 0.25
     def __post_init__(self):
-        if self.time_weight < 0:
-            raise ValueError("Time weight must be greater or equal 0")
+        if self.goal_bonus < 0 or self.goal_bonus > 1:
+            raise ValueError("Goal bonus must be between 0 and 1")
         if not (0.0 <= self.height_low < self.height_high):
             raise ValueError("Height parameters must satisfy 0 <= height_low < height_high")
 
 def distance(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
     return metrics.max_distance
 
+
+# TOES FITNESS FUNCTIONS
+def fr_toe_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    return metrics.toes_path_lengths["FR_toe"]
+
+def fl_toe_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    return metrics.toes_path_lengths["FL_toe"]
+
+def rr_toe_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    return metrics.toes_path_lengths["RR_toe"]
+
+def rl_toe_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    return metrics.toes_path_lengths["RL_toe"]
+
+def front_toes_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    return metrics.toes_path_lengths["FR_toe"] + metrics.toes_path_lengths["FL_toe"]
+
+def rear_toes_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    return metrics.toes_path_lengths["RR_toe"] + metrics.toes_path_lengths["RL_toe"]
+
 def toes_total_path(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
-    return metrics.toes_path_length
+    total_path_length = 0.0
+    for v in metrics.toes_path_lengths.values():
+        total_path_length += v
+    return total_path_length
 
-def episode_time(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
-    return metrics.duration
-
-def distance_and_time(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
-    return metrics.max_distance + metrics.duration
-
-def distance_x_survival(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
-    return metrics.max_distance * metrics.duration / metrics.episode_length
-
-def distance_plus_time(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
-    return metrics.max_distance +  fitness_params.time_weight * metrics.duration
-
+# HEIGHT AND VELOCITY BASED FITNESS FUNCTIONS
 def distance_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
     height_sum = 0.0
     low = fitness_params.height_low
@@ -44,44 +56,70 @@ def distance_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> 
     return metrics.max_distance * height_factor
 
 def velocity_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
-    velocity_sum = 0.0
-    low = fitness_params.height_low
-    high = fitness_params.height_high
-    for velocity, height, contact in zip(metrics.forward_velocity_list, metrics.body_height_list,
-                                         metrics.body_contact_detection_list, strict=True):
-        velocity_sum += velocity * np.clip((height - low) / (high - low), 0.0, 1.0) * (not contact)
+    velocity_sum = _posture_score(
+        metrics.forward_velocity_list,
+        metrics.body_height_list,
+        metrics.body_contact_detection_list,
+        fitness_params
+    )
     return velocity_sum / metrics.number_of_steps
 
 def radial_velocity_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams)-> float:
-    velocity_sum = 0.0
-    low = fitness_params.height_low
-    high = fitness_params.height_high
-    for velocity, height, contact in zip(metrics.radial_velocity_list, metrics.body_height_list,
-                                         metrics.body_contact_detection_list, strict=True):
-        velocity_sum += velocity * np.clip((height - low) / (high - low), 0.0, 1.0) * (not contact)
+    velocity_sum = _posture_score(
+        metrics.radial_velocity_list,
+        metrics.body_height_list,
+        metrics.body_contact_detection_list,
+        fitness_params
+    )
     return velocity_sum / metrics.number_of_steps
+
+def goal_progress_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    progress_sum = _posture_score(
+        metrics.goal_progress_list,
+        metrics.body_height_list,
+        metrics.body_contact_detection_list,
+        fitness_params
+    )
+    return progress_sum / metrics.number_of_steps + fitness_params.goal_bonus * metrics.goals_reached
+
+def _posture_score(metric: list[float], height: list[float], contact: list[bool], params: FitnessParams):
+    score = 0.0
+    low = params.height_low
+    high = params.height_high
+    for s, h, c in zip(metric, height, contact, strict=True):
+        score += s * np.clip((h - low) / (high - low), 0.0, 1.0) * (not c)
+    return score
 
 class FitnessFunction(Enum):
     DISTANCE = "distance"
     TOES_PATH = "toes_path"
-    TIME = "time"
-    DISTANCE_AND_TIME = "distance_and_time"
-    F1 = "distance_x_survival"
-    F2 = "distance_plus_time"
+    FR_TOE = "FR_toe_path"
+    FL_TOE = "FL_toe_path"
+    RR_TOE = "RR_toe_path"
+    RL_TOE = "RL_toe_path"
+    FRONT_TOES = "front_toes_path"
+    REAR_TOES = "rear_toes_path"
     DH = "distance_x_height"
     VH = "velocity_x_height"
     VR = "radial_velocity_x_height"
+    GP = "goal_progress_x_height"
 
 
 FITNESS = {
     FitnessFunction.DISTANCE: distance,
     FitnessFunction.TOES_PATH: toes_total_path,
-    FitnessFunction.TIME: episode_time,
-    FitnessFunction.DISTANCE_AND_TIME: distance_and_time,
-    FitnessFunction.F1: distance_x_survival,
-    FitnessFunction.F2: distance_plus_time,
+    FitnessFunction.FR_TOE: fr_toe_path,
+    FitnessFunction.FL_TOE: fl_toe_path,
+    FitnessFunction.RR_TOE: rr_toe_path,
+    FitnessFunction.RL_TOE: rl_toe_path,
+    FitnessFunction.FRONT_TOES: front_toes_path,
+    FitnessFunction.REAR_TOES: rear_toes_path,
     FitnessFunction.DH: distance_x_height,
     FitnessFunction.VH: velocity_x_height,
     FitnessFunction.VR: radial_velocity_x_height,
+    FitnessFunction.GP: goal_progress_x_height,
 }
+
+# fitness functions that need the goal task (episode.goal in the training config)
+GOAL_FITNESS = {FitnessFunction.GP}
 

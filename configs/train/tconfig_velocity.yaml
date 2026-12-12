@@ -26,4 +26,4 @@ episode:
 
 fitness:
   function: velocity_x_height
-  params: {time_weight: 0.05, height_low: 0.13, height_high: 0.25}
+  params: {height_low: 0.13, height_high: 0.25}

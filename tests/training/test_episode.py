@@ -5,9 +5,9 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
 - the policy is called once per action with the observation only (no time argument),
 - max_distance = the LARGEST horizontal (x, y) distance of the base from its position after reset,
   in any direction; height changes do not count,
-- toes_path_length = total path of the four toes in the world frame: the sum over toes and over
-  actions of |toe position after the action - before it|, sampled once per action (k physics steps);
-  the last action before an end condition counts too (2026-11-28),
+- toes_path_lengths = path of every toe in the world frame, by toe name (one value per toe since
+  2026-12-10): the sum over actions of |toe position after the action - before it|, sampled once per
+  action (k physics steps); the last action before an end condition counts too (2026-11-28),
 - duty_factor (2026-11-28): for every toe, by name, the fraction of executed actions after which the
   raw contact was 1 (denominator = actions actually run, not planned),
 - touchdowns (2026-11-28): for every toe, by name, the number of debounced lift-off -> stance changes.
@@ -38,6 +38,11 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
   the contact ends the episode, and a wall ends it also while the body lies on the ground,
 - the same policy gives identical metrics twice,
 - all PyBullet calls go to the robot's own server.
+- (2026-12-10) the policy gets the robot's 30 values followed by the unit vector to the current goal in
+  the body's horizontal frame, from the pose before the action ([0, 0] without the goal task); goals from
+  training/goals.py with the environment's arena, the pose after reset and goal_seed (default 0).
+  goal_progress_list: one entry per executed action (as the height): decrease of the distance to the active
+  goal / (k * dt); goals_reached and goals (all goals, [] without the task). Reaching a goal ends nothing.
 """
 
 import dataclasses
@@ -51,12 +56,13 @@ from neat_walking_robot.environments import BaseEnvironmentData, FlatEnvironment
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import SimulationData, prepare_simulation
 from neat_walking_robot.training.episode import EndReason, EpisodeParams, run_episode
+from neat_walking_robot.training.goals import GoalParams
 
 DT = 1 / 240
 EPISODE = EpisodeParams(episode_time=2.0, k=4)  # 120 actions; short, so the tests stay fast
 ACTION_TIME = EPISODE.k * DT
 N_ACTIONS = round(EPISODE.episode_time / ACTION_TIME)
-OBS_LEN = 33
+OBS_LEN = 32  # 30 from the robot + 2 of the goal task
 # Start at x = -2, walls: back at x = -3, front at x = +3, sides at y = +-1.5.
 TRACK = BaseEnvironmentData(
     track_length=6.0, track_width=3.0, wall_height=1.0, wall_thickness=0.25,
@@ -116,6 +122,10 @@ def shifted(dx: float, dy: float, dz: float = 0.0):
 
 
 LEVEL = (0, 0, 0)
+
+
+def total_path(m) -> float:
+    return sum(m.toes_path_lengths.values())
 
 
 # --- policy interface -------------------------------------------------------
@@ -183,14 +193,17 @@ def test_standing_toes_path_is_about_zero(world):
     """Planted feet barely move: the slow sag of a velocity-controlled robot is millimetres."""
     env, robot = world
     m = run_episode(robot, env, stand, DT, EPISODE)
-    assert m.toes_path_length < 0.02
+    assert total_path(m) < 0.02
+    assert set(m.toes_path_lengths) == set(A1_ROBOT_SPEC.toes_links_names)
 
 
 def test_toes_path_sums_the_four_toes_in_the_world_frame(world):
     """The whole robot moved by (0.3, 0.4) m: every toe goes 0.5 m, together 2.0 m."""
     env, robot = world
     m = run_episode(robot, env, teleports(robot, {30: (shifted(0.3, 0.4), LEVEL)}), DT, EPISODE)
-    assert m.toes_path_length == pytest.approx(4 * 0.5, abs=0.05)
+    assert total_path(m) == pytest.approx(4 * 0.5, abs=0.05)
+    for toe, path in m.toes_path_lengths.items():
+        assert path == pytest.approx(0.5, abs=0.02), toe
 
 
 def test_toes_path_adds_up_back_and_forth(world):
@@ -198,7 +211,7 @@ def test_toes_path_adds_up_back_and_forth(world):
     env, robot = world
     moves = {30: (shifted(0.5, 0), LEVEL), 60: (shifted(0, 0), LEVEL)}
     m = run_episode(robot, env, teleports(robot, moves), DT, EPISODE)
-    assert m.toes_path_length == pytest.approx(2 * 4 * 0.5, abs=0.1)
+    assert total_path(m) == pytest.approx(2 * 4 * 0.5, abs=0.1)
 
 
 def test_last_action_before_the_end_counts(world):
@@ -208,7 +221,7 @@ def test_last_action_before_the_end_counts(world):
     m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, EPISODE)
     assert m.end_reason == EndReason.WALL
     jump = (TRACK.track_length / 2 - 0.15) - TRACK.start_pos[0]
-    assert m.toes_path_length == pytest.approx(4 * jump, abs=0.1)
+    assert total_path(m) == pytest.approx(4 * jump, abs=0.1)
 
 
 def test_toes_path_of_one_swinging_joint_matches_the_geometry(client):
@@ -239,7 +252,10 @@ def test_toes_path_of_one_swinging_joint_matches_the_geometry(client):
                 - A1_ROBOT_SPEC.rest_position["FR_hip_joint"])
 
     assert swept == pytest.approx(4 * ACTION_TIME * 0.5 * A1_ROBOT_SPEC.max_joint_velocity, rel=0.05)
-    assert m.toes_path_length == pytest.approx(r * swept, rel=0.01)
+    assert m.toes_path_lengths["FR_toe"] == pytest.approx(r * swept, rel=0.01)
+    # the other legs do not move: their toes' paths stay about zero, each toe is counted separately
+    for toe in ("FL_toe", "RR_toe", "RL_toe"):
+        assert m.toes_path_lengths[toe] < 0.005, toe
 
 
 # --- duty factor and touchdowns -------------------------------------------------
@@ -445,7 +461,7 @@ def test_one_height_and_contact_entry_per_action_and_planned_steps(world):
     env, robot = world
     m = run_episode(robot, env, stand, DT, EPISODE)
     assert m.number_of_steps == N_ACTIONS
-    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == N_ACTIONS
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == len(m.goal_progress_list) == N_ACTIONS
 
 
 def test_standing_robot_is_high_and_touches_only_with_the_toes(world):
@@ -518,7 +534,7 @@ def test_body_contact_end_records_its_last_action(world):
     policy, state = fold_legs_at(robot, 30, [])
     m = run_episode(robot, env, policy, DT, EPISODE)
     assert m.end_reason == EndReason.BODY_CONTACT
-    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == state["n"]
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == len(m.goal_progress_list) == state["n"]
     assert m.body_contact_detection_list[-1] is True
     assert not any(m.body_contact_detection_list[:-1])
     assert m.number_of_steps == N_ACTIONS
@@ -530,7 +546,7 @@ def test_wall_end_records_its_last_action(world, end_on_body_contact):
     params = dataclasses.replace(EPISODE, end_on_body_contact=end_on_body_contact)
     m = run_episode(robot, env, teleports(robot, {30: (wall_positions()["front"], LEVEL)}), DT, params)
     assert m.end_reason == EndReason.WALL
-    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == 31
+    assert len(m.body_height_list) == len(m.body_contact_detection_list) == len(m.forward_velocity_list) == len(m.radial_velocity_list) == len(m.goal_progress_list) == 31
 
 
 def test_wall_ends_the_episode_also_while_the_body_lies_on_the_ground(world):
@@ -604,7 +620,7 @@ def test_episode_is_deterministic(world):
     again = run_episode(robot, env, make_wave(), DT, EPISODE)
     assert first == again
     assert first.max_distance > 0.0
-    assert first.toes_path_length > 0.0
+    assert total_path(first) > 0.0
 
 
 def test_episode_runs_in_the_robot_server(two_clients):
@@ -719,3 +735,79 @@ def test_radial_velocities_add_up_to_the_final_distance(world):
     distance = math.hypot(final[0] - start[0], final[1] - start[1])
     assert sum(m.radial_velocity_list) * ACTION_TIME == pytest.approx(distance, abs=1e-6)
     assert 0.23 < distance < 0.27
+
+
+
+# --- goal task (2026-12-10) ---------------------------------------------------
+
+# 10 x 10 m arena with the start in the centre: goals allowed in |x|, |y| <= 4 (margin 1 m)
+GOAL_TRACK = dataclasses.replace(TRACK, track_length=10.0, track_width=10.0, start_pos=(0.0, 0.0))
+GOAL = GoalParams(distance=1.0, max_turn_angle=0.0, reach_radius=0.3)
+GOAL_EPISODE = dataclasses.replace(EPISODE, goal=GOAL)
+
+
+@pytest.fixture
+def goal_world(client):
+    prepare_simulation(SimulationData(), client)
+    env = FlatEnvironment(GOAL_TRACK, client, seed=0)
+    return env, Robot(A1_ROBOT_SPEC, env.get_starting_pos(), client)
+
+
+def recording(policy, observations: list):
+    def wrapped(obs):
+        observations.append(np.array(obs))
+        return policy(obs)
+    return wrapped
+
+
+def at(x: float, y: float):
+    return lambda start: (x, y, start[2])
+
+
+def test_without_the_goal_task_the_goal_values_are_zero(world):
+    env, robot = world
+    observations = []
+    m = run_episode(robot, env, recording(stand, observations), DT, EPISODE)
+    assert all(np.array_equal(obs[30:], [0.0, 0.0]) for obs in observations)
+    assert m.goal_progress_list == [0.0] * N_ACTIONS
+    assert (m.goals_reached, m.goals) == (0, [])
+
+
+def test_goal_lies_ahead_and_is_observed_in_the_body_frame(goal_world):
+    """Turned to face +y before action 30, the goal ahead along +x lies on the robot's right: (0, -1)."""
+    env, robot = goal_world
+    observations = []
+    turn = {30: (lambda start: tuple(start), (0, 0, math.pi / 2))}
+    m = run_episode(robot, env, recording(teleports(robot, turn), observations), DT, GOAL_EPISODE)
+    assert m.goals[0] == pytest.approx(tuple(np.array(robot.start_base_position[:2]) + [1.0, 0.0]), abs=0.01)
+    assert observations[30][30:] == pytest.approx([1.0, 0.0], abs=0.02)  # still the pose before the turn
+    assert observations[31][30:] == pytest.approx([0.0, -1.0], abs=0.02)
+
+
+def test_progress_is_the_approach_per_second_and_adds_up(goal_world):
+    env, robot = goal_world
+    moves = {30: (shifted(0.5, 0.0), LEVEL), 60: (shifted(0.2, 0.4), LEVEL)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, GOAL_EPISODE)
+    assert m.goal_progress_list[30] * ACTION_TIME == pytest.approx(0.5, abs=0.01)
+    x, y = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=robot.client_id)[0][:2]
+    assert sum(m.goal_progress_list) * ACTION_TIME == pytest.approx(1.0 - math.dist((x, y), m.goals[0]), abs=1e-6)
+
+
+def test_reached_goals_are_counted_and_the_episode_goes_on(goal_world):
+    env, robot = goal_world
+    start = np.array(robot.start_base_position[:2])
+    moves = {30: (at(*(start + [1.0, 0.0])), LEVEL), 60: (at(*(start + [2.0, 0.0])), LEVEL)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, GOAL_EPISODE)
+    assert m.goals_reached == 2 and len(m.goals) == 3
+    assert m.goals[2] == pytest.approx(tuple(start + [3.0, 0.0]), abs=0.01)
+    assert m.end_reason == EndReason.TIME_LIMIT
+
+
+def test_goal_seed_decides_the_goals_and_the_robot_does_not(goal_world):
+    env, robot = goal_world
+    turning = dataclasses.replace(EPISODE, goal=dataclasses.replace(GOAL, max_turn_angle=1.0))
+    a = run_episode(robot, env, stand, DT, turning, goal_seed=5)
+    b = run_episode(robot, env, make_wave(), DT, turning, goal_seed=5)
+    c = run_episode(robot, env, stand, DT, turning, goal_seed=6)
+    assert a.goals[0] == pytest.approx(b.goals[0], abs=1e-9)
+    assert a.goals[0] != pytest.approx(c.goals[0], abs=1e-3)

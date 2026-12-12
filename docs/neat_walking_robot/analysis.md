@@ -171,7 +171,7 @@ więc działają w skryptach, procesach roboczych i testach. Etykiety są po pol
 | `summary_rows(runs, replays=None) -> list[dict]` | Wiersz na przebieg: wartości końcowe przebiegu i ostatniego najlepszego genomu; z `replays` także dystans, czas, powód końca i `fitness_mismatches` |
 | `write_summary(rows, path)` | Zapis CSV z kolumnami `SUMMARY_FIELDS` |
 
-Kolumny `summary.csv` (`SUMMARY_FIELDS`): `name`, `seed`, `fitness_function`, `generations`,
+Kolumny `summary_all_toes.csv` (`SUMMARY_FIELDS`): `name`, `seed`, `fitness_function`, `generations`,
 `runtime_min`, `best_fitness`, `last_improvement`, `mean_fitness_last`, `species_max`,
 `species_last`, `best_<pole GenomeStructure>` (7 kolumn), `best_max_distance`, `best_duration`,
 `best_end_reason`, `fitness_mismatches` (cztery ostatnie puste bez powtórki).
@@ -196,7 +196,7 @@ if __name__ == "__main__":
     out = Path("figures/przyklad"); out.mkdir(parents=True, exist_ok=True)
     save_figure(plot_best_fitness(groups), out / "best_fitness")
     save_figure(plot_replay(groups, replays), out / "best_replay")
-    write_summary(summary_rows(runs, replays), out / "summary.csv")
+    write_summary(summary_rows(runs, replays), out / "summary_all_toes.csv")
 ```
 
 ## Uwagi

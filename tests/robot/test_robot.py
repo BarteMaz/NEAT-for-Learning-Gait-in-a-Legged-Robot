@@ -8,7 +8,10 @@ Contract (velocity control, agreed 2026-11-27; replaces the position-control con
 - max_joint_velocity = 21 rad/s and max_joint_effort = 33.5 N*m: the A1 motor spec given by Unitree
   (one source for both, agreed 2026-11-27; the URDF values 28.6 / 52.4 rad/s and 20 / 55 N*m are not used),
 - reset() holds the rest pose with POSITION_CONTROL limited to max_joint_effort,
-- joint position limits are the URDF limits (no software working range),
+- joint position limits are the URDF limits, except the upper limit of the four thigh joints
+  (`*_upper_joint`): 102.5 deg, the thigh at most 12.5 deg above the horizontal towards the back
+  (user's decision 2026-12-10; URDF: 240 deg, the leg over the back). The limit is set on load with
+  changeDynamics, so the physics enforces it, and the same value scales the observation,
 - use_fixed_base pins the trunk in place (diagnostic experiment with swinging legs),
 - contact friction (agreed 2026-11-28): the toe links get toes_friction, every other part of the robot,
   the trunk (base, index -1) included, gets body_friction; Bullet multiplies them with the ground
@@ -18,10 +21,10 @@ Contract (velocity control, agreed 2026-11-27; replaces the position-control con
 - observations have a fixed length and order and are scaled to roughly [-1, 1],
 - every PyBullet call goes to the robot's own server.
 
-Observation layout (33 values; phase sin/cos and yaw removed 2026-11-27):
-  [0:12] joint angles (URDF limits -> [-1, 1]), [12:24] joint velocities / max_joint_velocity,
-  [24:26] roll, pitch, [26:29] base angular velocity in the BODY frame (what the A1 IMU gyroscope measures,
-  agreed 2026-11-27) / base_velocity_scale, [29:33] toe contacts.
+Observation layout (30 values; phase sin/cos and yaw removed 2026-11-27, base angular velocity removed
+2026-12-10 together with RobotSpec.base_velocity_scale; the goal direction is added by the episode):
+  [0:12] joint angles (position limits -> [-1, 1]), [12:24] joint velocities / max_joint_velocity,
+  [24:26] roll, pitch, [26:30] toe contacts.
 The observation does not depend on the heading: no yaw, and no world-frame vectors.
 """
 
@@ -43,12 +46,13 @@ from neat_walking_robot.simulation import SimulationData, prepare_simulation
 
 N_JOINTS = 12
 K = 4  # physics steps per action, as in the training config
-OBS_LEN = 33
+OBS_LEN = 30
 JOINT_POS = slice(0, 12)
 JOINT_VEL = slice(12, 24)
 ROLL, PITCH = 24, 25
-ANG_VEL = slice(26, 29)
-CONTACTS = slice(29, 33)
+CONTACTS = slice(26, 30)
+THIGHS = ("FR_upper_joint", "FL_upper_joint", "RR_upper_joint", "RL_upper_joint")
+THIGH_UPPER_LIMIT = math.radians(102.5)
 
 V_MAX = A1_ROBOT_SPEC.max_joint_velocity
 EFFORT = A1_ROBOT_SPEC.max_joint_effort
@@ -140,11 +144,28 @@ def test_unknown_joint_in_rest_position_raises(client):
         make_robot(client, spec)
 
 
-def test_position_limits_are_the_urdf_limits(robot):
+def test_position_limits_are_the_urdf_limits_except_the_thigh_top(robot):
+    # getJointInfo keeps returning the URDF limits after changeDynamics, so it is the URDF reference here
     for name, (lo, hi) in robot.moving_joints_position_limits.items():
         info = p.getJointInfo(robot.robot_id, robot.moving_joints_id[name], physicsClientId=robot.client_id)
-        assert (lo, hi) == (info[8], info[9])
-        assert lo < hi
+        assert lo == pytest.approx(info[8]), name
+        expected_hi = THIGH_UPPER_LIMIT if name in THIGHS else info[9]
+        assert hi == pytest.approx(expected_hi), name
+        assert lo < A1_ROBOT_SPEC.rest_position[name] < hi, name
+
+
+def test_thighs_driven_backwards_stop_at_the_new_limit(hanging):
+    """The physics enforces 102.5 deg (URDF: 240 deg, which a free thigh reaches in about 0.25 s), and the
+    observation reads about +1 there: the scaling uses the same limit as the physics."""
+    action = np.zeros(N_JOINTS)
+    for thigh in THIGHS:
+        action[hanging.moving_joints.index(thigh)] = 1.0
+    for _ in range(60):
+        act(hanging, action)
+    obs = hanging.get_observation()
+    for thigh in THIGHS:
+        assert joint_angles(hanging)[thigh] == pytest.approx(THIGH_UPPER_LIMIT, abs=LIMIT_TOL), thigh
+        assert obs[JOINT_POS][hanging.moving_joints.index(thigh)] == pytest.approx(1.0, abs=0.05), thigh
 
 
 def test_motor_limits_are_the_a1_motor_spec():
@@ -381,8 +402,8 @@ def test_zero_action_keeps_the_robot_standing_for_two_seconds(robot):
 
 
 @pytest.mark.parametrize("value", [-1.0, 1.0])
-def test_extreme_actions_stop_at_the_urdf_limits(hanging, value):
-    """+-1 for 2 s drives every free joint to the end of its URDF range and keeps it there,
+def test_extreme_actions_stop_at_the_position_limits(hanging, value):
+    """+-1 for 2 s drives every free joint to the end of its range and keeps it there,
     without ever exceeding the effort."""
     max_torque = dict.fromkeys(hanging.moving_joints_id, 0.0)
     for _ in range(120):
@@ -414,7 +435,7 @@ def test_observation_has_fixed_length_and_is_finite(robot):
 
 
 def test_observation_at_rest(robot):
-    """After reset: joint angles at the rest pose (scaled by URDF limits), nothing moving, all toes down."""
+    """After reset: joint angles at the rest pose (scaled by the position limits), nothing moving, all toes down."""
     obs = robot.get_observation()
     expected = [scale_to_neat_input(A1_ROBOT_SPEC.rest_position[name], robot.moving_joints_position_limits[name])
                 for name in robot.moving_joints]
@@ -424,7 +445,7 @@ def test_observation_at_rest(robot):
 
 
 @pytest.mark.parametrize("end, expected", [(0, -1.0), (1, 1.0)])
-def test_joint_angles_are_scaled_by_the_urdf_limits(robot, end, expected):
+def test_joint_angles_are_scaled_by_the_position_limits(robot, end, expected):
     name = "FR_upper_joint"
     idx = robot.moving_joints.index(name)
     angle = robot.moving_joints_position_limits[name][end]
@@ -470,38 +491,6 @@ def test_observation_does_not_depend_on_heading(robot):
     _, turned = p.multiplyTransforms([0, 0, 0], p.getQuaternionFromEuler([0, 0, 1.0]), [0, 0, 0], orn)
     p.resetBasePositionAndOrientation(robot.robot_id, pos, turned, physicsClientId=robot.client_id)
     assert np.allclose(robot.get_observation(), before, atol=1e-6)
-
-
-def set_pose_and_body_angular_velocity(robot: Robot, euler, body_omega) -> None:
-    """Puts the base in orientation `euler` and gives it angular velocity `body_omega` (body frame)."""
-    pos, _ = base_state(robot)
-    orn = p.getQuaternionFromEuler(euler)
-    rotation = np.array(p.getMatrixFromQuaternion(orn)).reshape(3, 3)  # columns: body axes in world
-    p.resetBasePositionAndOrientation(robot.robot_id, pos, orn, physicsClientId=robot.client_id)
-    p.resetBaseVelocity(robot.robot_id, [0, 0, 0], (rotation @ np.asarray(body_omega)).tolist(),
-                        physicsClientId=robot.client_id)
-
-
-def test_base_angular_velocity_is_scaled(robot):
-    """Level base facing +x: body frame = world frame, so only the scale is checked here."""
-    set_pose_and_body_angular_velocity(robot, (0, 0, 0), [0.5, -1.0, 2.5])
-    obs = robot.get_observation()
-    expected = np.array([0.5, -1.0, 2.5]) / A1_ROBOT_SPEC.base_velocity_scale
-    assert np.allclose(obs[ANG_VEL], expected, atol=1e-6)
-
-
-@pytest.mark.parametrize("euler", [(0, 0, math.pi / 2), (0, 0, -2.0), (0.3, -0.2, 1.0)],
-                         ids=["facing +y", "turned -2 rad", "tilted and turned"])
-def test_base_angular_velocity_is_in_the_body_frame(robot, euler):
-    """The same rotation of the trunk relative to itself reads the same whatever the heading.
-
-    Pitching nose-down at 1 rad/s is +1 about the body y axis. Facing +y that is (-1, 0, 0) in the world
-    frame; an observation in the world frame would show it as a roll rate.
-    """
-    body_omega = [0.5, -1.0, 2.5]
-    set_pose_and_body_angular_velocity(robot, euler, body_omega)
-    obs = robot.get_observation()
-    assert np.allclose(obs[ANG_VEL], np.array(body_omega) / A1_ROBOT_SPEC.base_velocity_scale, atol=1e-6)
 
 
 def test_contacts_drop_to_zero_in_the_air(robot):

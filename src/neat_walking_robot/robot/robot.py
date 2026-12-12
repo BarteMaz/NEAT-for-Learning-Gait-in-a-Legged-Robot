@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+import re
 import numpy as np
 import pybullet as p
 
@@ -19,7 +20,6 @@ class RobotSpec:
     body_friction:float
     max_joint_velocity: float
     max_joint_effort: float
-    base_velocity_scale: float
     fall_threshold: float
     roll_and_pitch_scale: float
 
@@ -44,7 +44,6 @@ A1_ROBOT_SPEC = RobotSpec(
     },
     start_height=0.32,
     stabilization_time=120,
-    base_velocity_scale=5.0,
     use_fixed_base=False,
     toes_friction=0.8,
     body_friction=0.5,
@@ -75,7 +74,6 @@ class Robot:
         # flag for testing
         self.use_fixed_base = spec.use_fixed_base
         # observation scales
-        self.base_velocity_scale = spec.base_velocity_scale
         self.fall_threshold = spec.fall_threshold
         self.roll_and_pitch_scale = spec.roll_and_pitch_scale
         # velocity and effort limits
@@ -118,6 +116,8 @@ class Robot:
             raise ValueError(f"Joints names in robot specification are not valid! Available joints names: {available_joints_names}")
 
         # read and save joints info
+        upper_joint_pattern = ".*_upper_joint"
+
         for joint_info in joints_info.values():
             if joint_info.link_name in self.toes_links_names:
                 self.toes_links_id[joint_info.link_name] = joint_info.joint_index
@@ -126,9 +126,19 @@ class Robot:
                 self.set_link_friction(joint_info.joint_index, self.body_friction)
 
             if joint_info.joint_type == JointType.REVOLUTE:
-                self.moving_joints_position_limits[joint_info.joint_name] = [joint_info.joint_lower_limit, joint_info.joint_upper_limit]
                 self.moving_joints_velocity_limits[joint_info.joint_name] = [-self.max_joint_velocity, self.max_joint_velocity]
                 self.moving_joints_id[joint_info.joint_name] = joint_info.joint_index
+                if re.fullmatch(upper_joint_pattern, joint_info.joint_name) is not None:
+                    self.moving_joints_position_limits[joint_info.joint_name] = [joint_info.joint_lower_limit, np.deg2rad(102.5)]
+                    p.changeDynamics(
+                        self.robot_id,
+                        joint_info.joint_index,
+                        jointLowerLimit=joint_info.joint_lower_limit,
+                        jointUpperLimit=np.deg2rad(102.5),
+                        physicsClientId=self.client_id
+                    )
+                else:
+                    self.moving_joints_position_limits[joint_info.joint_name] = [joint_info.joint_lower_limit, joint_info.joint_upper_limit]
 
         self.moving_joints = tuple(self.moving_joints_id.keys())
 
@@ -231,11 +241,6 @@ class Robot:
     def get_observation(self) -> np.ndarray:
         quaterion = p.getBasePositionAndOrientation(self.robot_id, physicsClientId=self.client_id)[1]
         orientation = p.getEulerFromQuaternion(quaterion)
-        rotate = np.array(p.getMatrixFromQuaternion(quaterion)).reshape(3, 3)
-
-        ang_velocity_vec = np.array(p.getBaseVelocity(self.robot_id, physicsClientId=self.client_id)[1])
-        base_ang_velocity = rotate.T @ ang_velocity_vec
-        base_ang_velocity_scaled = [x / self.base_velocity_scale for x in base_ang_velocity]
 
         roll_and_pitch_scaled = [x / self.roll_and_pitch_scale for x in orientation[0:2]]
 
@@ -246,7 +251,7 @@ class Robot:
         joints_position_list = [scale_to_neat_input(joint[0], self.moving_joints_position_limits[name]) for name, joint in joints_state.items()]
         joints_velocity_list = [joint[1] / self.max_joint_velocity for joint in joints_state.values()]
 
-        observation_vector = joints_position_list + joints_velocity_list + roll_and_pitch_scaled + base_ang_velocity_scaled + toes_contacts_list
+        observation_vector = joints_position_list + joints_velocity_list + roll_and_pitch_scaled  + toes_contacts_list
 
         return np.array(observation_vector)
 

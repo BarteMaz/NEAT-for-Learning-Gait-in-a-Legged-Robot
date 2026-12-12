@@ -61,15 +61,17 @@ ROUGH_PARAMS = {
     "wavelength_range": (0.5, 2.0),
 }
 
-# The platforms are START_DISTANCE + buffer_space = 1.5 m long (module constants of slope.py),
-# so the ramp spans 6 - (1 + 1 + 2 * 0.5) = 3 m horizontally and rises tan(15 deg) * 3 = 0.80 m;
-# the walls must be taller than in BASE_PARAMS. The default start (0, 0) would be in the middle of
-# the ramp, so the robot starts on the start platform, 1 m from the back wall, as before 2026-12-02.
+# Crater (rebuilt 2026-12-12): square arena 10 x 10 m, flat floor with half side 2.5 m, slopes over
+# 1.5 m rising tan(15 deg) * 1.5 = 0.40 m, flat rim from 4 m to the walls. The floor is wide so
+# that the shared start-pose tests (starts up to 2 m from the centre) stay on the floor; the
+# crater-specific tests in test_slope.py use a narrow floor and long slopes instead.
 SLOPE_PARAMS = {
     **BASE_PARAMS,
-    "wall_height": 2.0,
+    "track_length": 10.0,
+    "track_width": 10.0,
+    "buffer_space": 2.5,
+    "slope_range": 1.5,
     "incline": 15.0,
-    "start_pos": (-2.0, 0.0),
 }
 
 

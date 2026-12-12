@@ -6,12 +6,11 @@ import pybullet as p
 
 from neat_walking_robot.environments import BaseEnvironment
 from neat_walking_robot.robot import Robot
-
+from neat_walking_robot.training.goals import GoalParams, create_goal_tracker
 
 class EndReason(Enum):
     WALL = "wall contact detected"
     FALL = "fall detected"
-    GOAL = "goal reached"
     TIME_LIMIT = "time limit reached"
     BODY_CONTACT = "body-ground contact detected"
 
@@ -20,6 +19,7 @@ class EndReason(Enum):
 class EpisodeParams:
     episode_time: float
     k: int
+    goal: GoalParams | None = None
     end_on_body_contact: bool = True
     def __post_init__(self):
         if self.episode_time <= 0:
@@ -31,7 +31,7 @@ class EpisodeParams:
 @dataclass(frozen=True, kw_only=True)
 class EpisodeMetrics:
     max_distance: float
-    toes_path_length: float
+    toes_path_lengths: dict[str, float]
     duty_factor: dict[str, float]
     touchdowns: dict[str, int]
     end_reason: EndReason
@@ -42,6 +42,9 @@ class EpisodeMetrics:
     body_height_list: list[float]
     forward_velocity_list: list[float]
     radial_velocity_list: list[float]
+    goal_progress_list: list[float]
+    goals_reached: int
+    goals: list[tuple[float, float]]
 
     def __str__(self) -> str:
         if len(self.body_contact_detection_list) > 0:
@@ -70,10 +73,13 @@ class EpisodeMetrics:
         touchdowns = ""
         for k, v in self.touchdowns.items():
             touchdowns += f"{k}: {v}; "
+        toes_path_lengths = ""
+        for k, v in self.toes_path_lengths.items():
+            toes_path_lengths += f"{k}: {v:.2f}; "
 
         return (f"EpisodeMetrics(\n"
                 f"  max_distance: {self.max_distance:.2f}\n"
-                f"  toes_path_length: {self.toes_path_length:.2f}\n"
+                f"  toes_path_length: {toes_path_lengths}\n"
                 f"  duty_factor: {duty_factor}\n"
                 f"  touchdowns: {touchdowns}\n"
                 f"  end_reason: {self.end_reason.name}\n"
@@ -87,43 +93,55 @@ class EpisodeMetrics:
                 f")")
 
 
-def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams) -> EpisodeMetrics:
-    # prep variables
+def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams, goal_seed: int = 0) -> EpisodeMetrics:
+    # PREP EPISODE VARIABLES
     action_number = round(params.episode_time / (params.k * dt))
     client_id = robot.client_id
     flag_wall_contact = False
     flag_ground_contact = False
+    reason = None
+    walls_id = [env.wall_back, env.wall_left, env.wall_right, env.wall_front]
+
+    # RESET ROBOT STATE AND PREP ITS FEATURES
+    robot.reset()
+    start_x, start_y = robot.start_base_position[0:2]
+    start_yaw = p.getEulerFromQuaternion(robot.start_base_orientation)[2]
+    previous_x, previous_y = start_x, start_y
+    current_x, current_y, yaw = start_x, start_y, start_yaw
+    previous_distance = 0.0
     toes_links_id = robot.toes_links_id.values()
 
+    # GOAL SETTINGS
+    goal_tracker = create_goal_tracker(params.goal, (env.params.track_length, env.params.track_width))
+    goal_tracker.reset((start_x, start_y), start_yaw, goal_seed)
+    goal_progress_list = []
+
+    # METRICS VARIABLES
     max_distance = 0.0
-    toes_path_length = 0.0
     episode_duration = 0.0
     body_contact_detection_list = []
     body_height_list = []
     forward_velocity_list = []
     radial_velocity_list = []
-    reason = None
 
-
-    robot.reset()
-    start_x, start_y = robot.start_base_position[0:2]
-    previous_x, previous_y = start_x, start_y
-    previous_distance = 0.0
+    # TOES METRICS
     toes_position = robot.get_toes_world_position()
     stance = {}
     toes_states = {}
     touchdowns = {}
+    toes_path_lengths = {}
     for toe_name, contact in robot.get_toes_contact_points().items():
+        toes_path_lengths[toe_name] = 0.0
+
         stance[toe_name] = 0.0
         toes_states[toe_name] = {}
         toes_states[toe_name]["buffer"] = [contact]
         toes_states[toe_name]["state"] = contact
         touchdowns[toe_name] = 0
     samples = 0
-    walls_id = [env.wall_back, env.wall_left, env.wall_right, env.wall_front]
 
     for n in range(action_number):
-        observation = robot.get_observation()
+        observation = np.concatenate([robot.get_observation(), goal_tracker.observation(current_x, current_y, yaw)])
         action = policy(observation)
         robot.apply_action(action)
 
@@ -133,12 +151,16 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
         new_toes_position = robot.get_toes_world_position()
         for link_name, pos in new_toes_position.items():
-            toes_path_length += np.linalg.norm(np.array(pos) - np.array(toes_position[link_name]))
+            toes_path_lengths[link_name] += np.linalg.norm(np.array(pos) - np.array(toes_position[link_name]))
         toes_position = new_toes_position
 
         info = p.getBasePositionAndOrientation(robot.robot_id, physicsClientId=client_id)
         current_x, current_y, current_z = info[0]
         roll, pitch, yaw = p.getEulerFromQuaternion(info[1])
+
+        # progress towards current goal
+        progress, _ = goal_tracker.update(current_x, current_y)
+        goal_progress_list.append(progress / (params.k * dt))
 
         # calculate distance from starting point
         current_distance = np.sqrt((current_x - start_x) ** 2 + (current_y - start_y) ** 2)
@@ -213,7 +235,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
     measurements = EpisodeMetrics(
         max_distance=max_distance,
-        toes_path_length=float(toes_path_length),
+        toes_path_lengths=toes_path_lengths,
         duty_factor=stance,
         touchdowns=touchdowns,
         end_reason=reason,
@@ -224,6 +246,9 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         body_height_list=body_height_list,
         forward_velocity_list=forward_velocity_list,
         radial_velocity_list=radial_velocity_list,
+        goal_progress_list=goal_progress_list,
+        goals_reached=goal_tracker.goals_reached,
+        goals=goal_tracker.goals,
     )
 
     return measurements

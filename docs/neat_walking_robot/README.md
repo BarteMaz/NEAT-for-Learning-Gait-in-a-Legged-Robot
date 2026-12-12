@@ -90,7 +90,7 @@ Przy obecnych konfiguracjach `dt = 1/480 s` i `k = 8`, więc sieć działa z cz�
 `scripts/plot_runs.py` wybiera katalogi przebiegów wzorcami glob (`find_runs`), wczytuje je
 (`load_run`), grupuje po nazwie wariantu (`group_runs`), opcjonalnie symuluje ponownie najlepszy
 genom każdego pokolenia (`replay_run`) i rysuje wykresy (`plot_*`, `save_figure`) oraz tabelę
-`summary.csv` (`summary_rows`, `write_summary`). Szczegóły w [analysis.md](analysis.md).
+`summary_all_toes.csv` (`summary_rows`, `write_summary`). Szczegóły w [analysis.md](analysis.md).
 
 ## Konwencje w kodzie
 

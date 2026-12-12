@@ -1,0 +1,14 @@
+{
+  "series": "flat_stage_0_2026-12-11",
+  "name": "flat_stage_VX",
+  "generations": 300,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 9651.419720799997,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "e18981aff1908eaf46a3fc01ff105f5b88ff39c9",
+    "dirty": true
+  },
+  "restored_from": null
+}

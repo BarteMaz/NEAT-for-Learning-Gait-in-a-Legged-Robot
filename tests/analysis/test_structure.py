@@ -109,9 +109,11 @@ def test_real_full_direct_genome(tmp_path):
     g = next(iter(neat.Population(config, seed=1).population.values()))
     gc = config.genome_config
     s = genome_structure(g, gc.input_keys, gc.output_keys)
-    assert s == GenomeStructure(hidden_nodes=0, connections=33 * 12, enabled_connections=33 * 12,
-                                effective_hidden_nodes=0, effective_connections=33 * 12,
-                                connected_outputs=12, used_inputs=33)
+    n_inputs = gc.num_inputs  # 32 since 2026-12-10 (30 from the robot, 2 of the goal task)
+    assert n_inputs == 32
+    assert s == GenomeStructure(hidden_nodes=0, connections=n_inputs * 12, enabled_connections=n_inputs * 12,
+                                effective_hidden_nodes=0, effective_connections=n_inputs * 12,
+                                connected_outputs=12, used_inputs=n_inputs)
 
 
 def test_real_unconnected_genome_after_add_node(tmp_path):
