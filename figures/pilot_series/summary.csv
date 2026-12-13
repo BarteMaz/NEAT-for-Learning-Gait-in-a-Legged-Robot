@@ -1,0 +1,2 @@
+name,seed,fitness_function,generations,runtime_min,best_fitness,last_improvement,mean_fitness_last,species_max,species_last,best_hidden_nodes,best_connections,best_enabled_connections,best_effective_hidden_nodes,best_effective_connections,best_connected_outputs,best_used_inputs,best_max_distance,best_duration,best_end_reason,best_mean_height,best_body_contact_share,best_height_score,fitness_mismatches
+fixed_base,2,toes_path,100,30.46,518.981566827457,99,467.89511992616804,1,1,23,73,29,5,18,9,8,0.0,20.0,TIME_LIMIT,1.0005149999999743,0.0,1.0,0
