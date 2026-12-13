@@ -52,21 +52,24 @@ zostałaby nadpisana, dlatego własne funkcje mają własne nazwy.
 
 ## Pliki konfiguracyjne NEAT
 
-Pliki `.ini` leżą w `configs/neat/`. Obecna konfiguracja bazowa `a1_02.ini` ma m.in.:
+Pliki `.ini` leżą w `configs/neat/`; ich warianty opisuje [configs.md](../configs.md). Wszystkie mają
+m.in.:
 
 ```
-num_inputs         = 33
+num_inputs         = 32
 num_outputs        = 12
 feed_forward       = True
-initial_connection = unconnected
 activation_default = plain_tanh
 activation_options = plain_tanh
-pop_size           = 200
 fitness_criterion  = max
+no_fitness_termination = True
 ```
 
+Wszystkie serie od 2026-12-10 używają `PD25_t18.ini` (populacja 200, `initial_connection =
+partial_direct 0.25`, próg specjacji 1,8, `enabled_mutate_rate = 0`).
+
 `neat-python` 2.0.0 odrzuca nieznane klucze konfiguracji, więc literówka w `.ini` kończy się błędem
-już przy `load_neat_config`. Pełny opis konfiguracji będzie w dokumentacji katalogu `configs/`.
+już przy `load_neat_config`.
 
 ## Uwagi
 

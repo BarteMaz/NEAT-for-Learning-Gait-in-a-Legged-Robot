@@ -10,7 +10,11 @@ rodzaje podłoża:
 |---|---|---|---|---|
 | `FLAT` | `flat_environment` | `FlatEnvironment` | `BaseEnvironmentData` | płaski prostopadłościan |
 | `ROUGH` | `rough_environment` | `RoughEnvironment` | `RoughEnvironmentData` | pofałdowany teren (heightfield) z płaskim polem startowym |
-| `SLOPE` | `slope_environment` | `SlopeEnvironment` | `SlopeEnvironmentData` | platforma, rampa, platforma (wariant historyczny, patrz Uwagi) |
+| `SLOPE` | `slope_environment` | `SlopeEnvironment` | `SlopeEnvironmentData` | krater: płaskie dno, cztery zbocza, płaski teren za krawędzią |
+
+Widoki z góry wszystkich trzech aren z robotem w punkcie startowym:
+`figures/environments_2026-12-13/` (`flat_*`, `rough_*`, `slope_*`; `*_full` cała arena, `*_close`
+zbliżenie na start). Teren i krater wyrenderowano z parametrami z `presentation/present_env.py`.
 
 ## Parametry wspólne: `BaseEnvironmentData`
 
@@ -22,11 +26,11 @@ rodzaje podłoża:
 | `track_width` | wymagane | Wymiar areny wzdłuż osi y [m] |
 | `wall_height` | wymagane | Wysokość górnej krawędzi ścian nad z = 0 [m] |
 | `wall_thickness` | wymagane | Grubość ścian [m] |
-| `ground_thickness` | wymagane | Grubość płyty podłoża (płaskie podłoże i rampa) [m] |
+| `ground_thickness` | wymagane | Grubość płyty podłoża (płaskie podłoże i prostopadłościany krateru) [m] |
 | `friction` | wymagane | Współczynnik tarcia bocznego podłoża (`lateralFriction`) |
 | `start_pos` | `(0, 0)` | Punkt startu robota (x, y) [m] |
 | `lowest_ground_point` | `0.0` | Dolna krawędź ścian [m]; przy terenie z zagłębieniami musi leżeć poniżej najniższego punktu terenu |
-| `buffer_space` | `0.5` | Minimalna odległość punktu startu od ściany [m]; w `RoughEnvironment` także promień płaskiego pola startowego |
+| `buffer_space` | `0.5` | Minimalna odległość punktu startu od ściany [m]; w `RoughEnvironment` także promień płaskiego pola startowego, w `SlopeEnvironment` połowa boku dna krateru |
 
 Walidacja (`ValueError`):
 
@@ -71,6 +75,8 @@ Plik `flat.py`. Parametry: `BaseEnvironmentData`.
 
 Podłoże to statyczny prostopadłościan `track_length × track_width × ground_thickness`, którego górna
 powierzchnia leży na z = 0, z tarciem `friction`. `get_ground_level(x, y)` zwraca zawsze `0.0`.
+Wszystkie obecne serie treningowe używają tej areny: 200 × 200 m (serie na płaskim terenie)
+albo 10 × 10 m (seria diagnostyczna ze sztywną podstawą).
 
 ## `RoughEnvironment`
 
@@ -135,22 +141,45 @@ granicę ok. 2,09 mln punktów dla pamięci współdzielonej serwera `GUI`; wię
 trenować w `DIRECT`, ale nie da się go odtworzyć w `replay.py`. Arena 40 × 40 m przy
 `cell_size = 0.05` to 801 × 801 = 641 601 punktów.
 
-## `SlopeEnvironment`
+## `SlopeEnvironment` (krater)
 
-Plik `slope.py`. Parametry: `SlopeEnvironmentData` = `BaseEnvironmentData` + `incline` (nachylenie
-rampy w stopniach, 0–30).
+Plik `slope.py`. Od 2026-12-12 dawna rampa jest zastąpiona kraterem w kształcie ściętej odwróconej
+piramidy o podstawach kwadratowych, wyśrodkowanym w początku areny. Środowisko nie było jeszcze
+używane w treningu.
 
-Podłoże to jedno ciało z trzech prostopadłościanów (`createCollisionShapeArray`) wzdłuż osi x:
+Parametry: `SlopeEnvironmentData` = `BaseEnvironmentData` + poniższe.
 
-| Część | Długość [m] | Wysokość górnej powierzchni |
-|---|---|---|
-| platforma startowa (od tylnej ściany) | `START_DISTANCE + buffer_space` | 0 |
-| rampa | rzut poziomy: `track_length − (START_DISTANCE + END_DISTANCE + 2·buffer_space)` | rośnie liniowo z nachyleniem `incline` |
-| platforma końcowa (przy przedniej ścianie) | `END_DISTANCE + buffer_space` | tan(`incline`) × rzut rampy |
+| Pole | Znaczenie |
+|---|---|
+| `slope_range` | s: rzut poziomy zbocza na oś x (i y) [m] |
+| `incline` | α: nachylenie zbocza w stopniach, 0–30 |
 
-`START_DISTANCE = END_DISTANCE = 1.0` m to stałe modułu. Walidacja wymaga, żeby `wall_height` było
-większe od wysokości platformy końcowej. `get_ground_level(x, y)` liczy wysokość analitycznie
-z powyższej tabeli, a poza areną zwraca `-1.0`.
+`buffer_space` (b) to tu połowa boku płaskiego dna. Głębokość krateru h = s · tan α jest wyliczana;
+dno leży na z = 0, krawędź i płaski teren za nią na z = h.
+
+Walidacja (oprócz walidacji bazowej, `ValueError`):
+
+- arena kwadratowa (`track_length == track_width`),
+- 0 ≤ `incline` ≤ 30,
+- `wall_height > h`,
+- start na dnie: |x₀|, |y₀| ≤ `buffer_space`,
+- `slope_range > 0`,
+- `slope_range + buffer_space < track_length / 2` (krater mieści się w arenie).
+
+### Geometria
+
+Podłoże jest jednym ciałem złożonym z dziewięciu prostopadłościanów (`createCollisionShapeArray`):
+kwadratowe dno, cztery zbocza (wznoszące się na zewnątrz w kierunkach ±x i ±y) i cztery pasy
+płaskiego terenu między krawędzią krateru a ścianami. Każde zbocze ma pełną szerokość 2(b + s);
+w narożnych kwadratach dwa zbocza się nakładają, a górna powierzchnia ich sumy to maksimum dwóch
+płaszczyzn, czyli dokładnie skos naroża. Środek zbocza leży połowę grubości płyty pod środkiem jego
+górnej krawędzi, wzdłuż normalnej do zbocza, a pół-długość zbocza wzdłuż spadku to s / (2 cos α)
+(z poprawką na grubość płyty).
+
+Wysokość podłoża (`get_ground_level`) liczona jest analitycznie (odległość Czebyszewa, kwadratowe
+poziomice):
+
+z(x, y) = tan α · clip( max(|x|, |y|) − b, 0, s )
 
 ## Fabryka: `factory.py`
 
@@ -178,31 +207,35 @@ pól klasy parametrów.
 
 ```python
 import pybullet as p
-from neat_walking_robot.environments import EnvironmentType, RoughEnvironmentData, create_environment
+from neat_walking_robot.environments import EnvironmentType, SlopeEnvironmentData, create_environment
 from neat_walking_robot.simulation import SimulationData, connect_and_configure_simulation
 
 client = connect_and_configure_simulation(SimulationData(dt=1 / 480), p.GUI)
-params = RoughEnvironmentData(
-    track_length=40.0, track_width=40.0, wall_height=3.0, wall_thickness=0.25,
-    ground_thickness=0.2, friction=1.0, lowest_ground_point=-0.2,
-    cell_size=0.05, amplitude=0.05, transition_distance=1.0,
-    n_waves=10, wavelength_range=(0.5, 3.0),
+params = SlopeEnvironmentData(
+    track_length=70.0, track_width=70.0, wall_height=9.0, wall_thickness=0.25,
+    ground_thickness=0.2, friction=1.0, buffer_space=0.5,
+    slope_range=20.0, incline=10,
 )
-env = create_environment(EnvironmentType.ROUGH, params, client, seed=1)
-print(env.get_starting_pos(), env.max_slope_deg)
+env = create_environment(EnvironmentType.SLOPE, params, client, seed=1)
+print(env.get_starting_pos(), env.get_ground_level(30.0, 0.0))   # dno 0.0, krawędź ok. 3.53 m
 ```
 
 ## Uwagi
 
-- **`SlopeEnvironment` nie pasuje do obecnego układu** (kwadratowa arena, start w środku). Stałe
-  `START_DISTANCE` i `END_DISTANCE` zastąpiły pola usunięte z `BaseEnvironmentData`, żeby środowisko
-  dało się zbudować i pokazać. Przy domyślnym `start_pos = (0, 0)` robot startuje na rampie,
-  ustawiony poziomo.
+- `buffer_space` ma trzy znaczenia: margines startu od ścian (klasa bazowa), promień płaskiego pola
+  startowego (`RoughEnvironment`) i połowa boku dna krateru (`SlopeEnvironment`). W kraterze start
+  musi więc spełniać jednocześnie |x₀| ≤ b i |x₀| ≤ L/2 − b.
+- `get_ground_level` w `SlopeEnvironment` poza areną zwraca h (wysokość płaskiego terenu), a nie
+  `-1.0` jak `RoughEnvironment`. Nic z tego nie korzysta.
+- Wysokość korpusu w metrykach epizodu to odległość **pionowa** od podłoża. Na zboczu krateru
+  odległość prostopadła jest mniejsza o czynnik cos α (przy 30° odczyt jest o 15,5% za duży);
+  ma to znaczenie dla progów wysokości w funkcjach celu, zanim krater trafi do treningu.
+- Promień `rayTest` puszczony dokładnie wzdłuż szwu dwóch prostopadłościanów krateru (np. y = b)
+  może chybić oba i zwrócić brak trafienia; to artefakt pomiaru, nie dziura w podłożu.
 - W `flatten_starting_space` gałąź `transition_distance == 0` (skok bez przejścia) jest
   nieosiągalna, bo walidacja wymaga `transition_distance > 0`.
 - `get_ground_level` w `RoughEnvironment` zakłada teren w przedziale z ∈ (−5, 5) i zwraca `-1.0`,
-  gdy promień trafi najpierw w coś innego niż podłoże (np. ścianę albo robota). Wartość `-1.0`
-  jest umowną wartością „brak podłoża”, także w `SlopeEnvironment`.
+  gdy promień trafi najpierw w coś innego niż podłoże (np. ścianę albo robota).
 - Narożniki areny nie są wypełnione: ściany boczne i czołowe stykają się tylko krawędziami.
   Wnętrze areny jest zamknięte, więc nie wpływa to na trening.
 - `max_slope_deg` liczy nachylenie z siatki wysokości (różnice skończone), czyli opisuje teren
