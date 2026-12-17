@@ -41,6 +41,7 @@ the F1/F2 series files removed, the diagnostic series files added):
 """
 
 import dataclasses
+import json
 import math
 from pathlib import Path
 
@@ -56,6 +57,7 @@ from neat_walking_robot.environments import (
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import config as cfg
+from neat_walking_robot.training.clock import ClockParams, ClockSignal
 from neat_walking_robot.training.fitness import FitnessFunction
 from neat_walking_robot.training.goals import GoalParams
 
@@ -490,7 +492,6 @@ def test_goal_comes_from_the_file_with_the_other_episode_keys(load_modified, def
 
 
 @pytest.mark.parametrize("goal, match", [
-    (None, "episode.goal"),                                  # empty `goal:`
     ({"distance": 3.0, "max_turn_angel": 0.0}, "max_turn_angel"),
     ({"distance": 3.0}, "max_turn_angle"),
     ({"distance": 150.0, "max_turn_angle": 0.0}, "distance"),  # too far for the 200 m arena
@@ -520,3 +521,64 @@ def test_goal_file_trains_gp_with_goals_ahead():
     assert loaded.fitness_function == FitnessFunction.GP
     assert loaded.episode_params.goal == GoalParams(distance=5.0, max_turn_angle=0.0)
     assert loaded.fitness_params.goal_bonus == pytest.approx(0.05)
+
+
+# --- clock inputs (2026-12-17) ------------------------------------------------
+# episode.clock is optional (absent = no clock inputs); present, it must be a mapping (otherwise TypeError, like
+# episode.goal since 2026-12-17) with signal (a
+# ClockSignal value) and frequency > 0, checked like episode.goal. Series E1: tconfig_goal_clock_<s><f>.yaml
+# are tconfig_goal.yaml with only the clock added; PD25_t18_clock.ini is PD25_t18.ini with 34 inputs.
+
+CLOCK = {"signal": "sin_cos", "frequency": 3.0}
+
+
+def test_clock_comes_from_the_file_with_the_other_episode_keys(load_modified, default):
+    assert default.episode_params.clock is None
+    loaded = load_modified(_change(episode={"clock": CLOCK, "goal": GOAL, "k": 4}))
+    assert loaded.episode_params.clock == ClockParams(signal=ClockSignal.SIN_COS, frequency=3.0)
+    assert loaded.episode_params.goal == GoalParams(**GOAL)
+    assert loaded.episode_params.k == 4
+
+
+@pytest.mark.parametrize("clock, match", [
+    ({"signal": "sin_cos", "frequncy": 3.0}, "frequncy"),
+    ({"signal": "sin_cos"}, "frequency"),
+    ({"signal": "triangle", "frequency": 3.0}, "triangle"),
+    ({"signal": "square", "frequency": 0}, "frequency"),
+])
+def test_invalid_clock_fails_while_loading(load_modified, clock, match):
+    with pytest.raises(ValueError, match=match):
+        load_modified(_change(episode={"clock": clock}))
+
+
+@pytest.mark.parametrize("key", ["goal", "clock"])
+def test_empty_goal_or_clock_section_fails_with_type_error(load_modified, key):
+    # an empty `goal:` / `clock:` in the file is None, not a mapping (TypeError since 2026-12-17, ruff TRY004)
+    with pytest.raises(TypeError, match=f"episode.{key}"):
+        load_modified(_change(episode={key: None}))
+
+
+def test_clock_is_saved_in_the_json_of_the_run(load_modified, tmp_path):
+    cfg.save_training_config_to_json(load_modified(_change(episode={"clock": CLOCK})), tmp_path)
+    saved = json.loads((tmp_path / "training_config.json").read_text(encoding="utf-8"))
+    assert saved["episode_params"]["clock"] == {"signal": "SIN_COS", "frequency": 3.0}
+
+
+def test_clock_series_files_are_stage_0_with_only_the_clock_added():
+    stage_0 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
+    expected = {
+        "sc15": (ClockSignal.SIN_COS, 1.5), "sc30": (ClockSignal.SIN_COS, 3.0),
+        "sq15": (ClockSignal.SQUARE, 1.5), "sq30": (ClockSignal.SQUARE, 3.0),
+    }
+    for name, (signal, frequency) in expected.items():
+        loaded = cfg.load_training_config(TRAIN_CONFIGS / f"tconfig_goal_clock_{name}.yaml", seed=0)
+        assert loaded.episode_params.clock == ClockParams(signal=signal, frequency=frequency), name
+        without_clock = dataclasses.replace(loaded.episode_params, clock=None)
+        assert dataclasses.replace(loaded, episode_params=without_clock) == stage_0, name
+
+    neat_configs = REPO_ROOT / "configs" / "neat"
+    old = (neat_configs / "PD25_t18.ini").read_text().splitlines()
+    new = (neat_configs / "PD25_t18_clock.ini").read_text().splitlines()
+    assert len(old) == len(new)
+    assert [(a, b) for a, b in zip(old, new) if a != b] == [
+        ("num_inputs              = 32", "num_inputs              = 34")]

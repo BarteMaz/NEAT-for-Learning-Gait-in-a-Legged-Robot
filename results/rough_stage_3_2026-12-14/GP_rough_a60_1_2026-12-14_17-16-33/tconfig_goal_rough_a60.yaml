@@ -1,0 +1,43 @@
+# Stage 3: goal task on bumpy terrain (rough_environment of train_config_rough.yaml), continued from flat stage 2.
+# Everything else as tconfig_goal_a60.yaml: 30 s, no end on body contact (the flat stage-2 walkers touch the
+# ground with the body 12-18% of the time), goals 5 m apart turning by up to 60 deg (pi/3), new goals every
+# generation. The terrain comes from the run's seed and stays the same for the whole run.
+# In a 40 x 40 m arena the goals keep 1 m from the fence, so a route bends by more than 60 deg near the walls.
+# Amplitude 0.08 m (steepest slope 12.7 deg), not 0.05 m of train_config_rough.yaml: the best flat genome
+# (GP_a60_2 gen 259) keeps its flat score on 0.05 m bumps (0.48-0.51 on 3 routes), falls to 0.14-0.31 on 0.08 m
+# and to 0.04-0.20 on 0.12 m (2026-12-14, Claude's machine).
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: rough_environment
+  track_length: 40.0
+  track_width: 40.0
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5            # radius of the flat area around start_pos [m]
+  cell_size: 0.05
+  amplitude: 0.08              # highest bump / deepest hollow [m]
+  transition_distance: 1.0     # width of the ring blending the flat start area into the terrain [m]
+  n_waves: 10
+  wavelength_range: [0.5, 3.0] # shortest wave at least 4 cells
+
+robot:
+  spec: a1
+  overrides: {}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: false
+  goal: {distance: 5.0, max_turn_angle: 1.047197, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True}
+
+fitness:
+  function: goal_progress_x_height
+  params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25}

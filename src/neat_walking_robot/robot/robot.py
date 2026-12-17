@@ -1,9 +1,8 @@
+import re
 from dataclasses import dataclass
 
-import re
 import numpy as np
 import pybullet as p
-
 
 from neat_walking_robot.robot.joints import JointType, get_joints_info
 

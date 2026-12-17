@@ -6,7 +6,9 @@ import pybullet as p
 
 from neat_walking_robot.environments import BaseEnvironment
 from neat_walking_robot.robot import Robot
+from neat_walking_robot.training.clock import ClockParams, clock_observation
 from neat_walking_robot.training.goals import GoalParams, create_goal_tracker
+
 
 class EndReason(Enum):
     WALL = "wall contact detected"
@@ -20,6 +22,7 @@ class EpisodeParams:
     episode_time: float
     k: int
     goal: GoalParams | None = None
+    clock: ClockParams | None = None  # None = no clock inputs (observation without the 2 clock values)
     end_on_body_contact: bool = True
     def __post_init__(self):
         if self.episode_time <= 0:
@@ -141,7 +144,8 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     samples = 0
 
     for n in range(action_number):
-        observation = np.concatenate([robot.get_observation(), goal_tracker.observation(current_x, current_y, yaw)])
+        observation = np.concatenate([robot.get_observation(), goal_tracker.observation(current_x, current_y, yaw),
+                                      clock_observation(params.clock, n * params.k * dt)])
         action = policy(observation)
         robot.apply_action(action)
 
@@ -164,8 +168,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
         # calculate distance from starting point
         current_distance = np.sqrt((current_x - start_x) ** 2 + (current_y - start_y) ** 2)
-        if max_distance < current_distance:
-            max_distance = current_distance
+        max_distance = max(max_distance, current_distance)
 
         # register body height in current step
         body_height_list.append(current_z - env.get_ground_level(current_x, current_y))

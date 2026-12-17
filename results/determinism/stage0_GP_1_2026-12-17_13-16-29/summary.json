@@ -1,0 +1,60 @@
+{
+  "arguments": {
+    "checkpoint": "flat_stage_0_2026-12-11/flat_stage_GP_1_2026-12-11_14-06-02/neat-checkpoint-300",
+    "train_config": "tconfig_goal.yaml",
+    "neat_config": "PD25_t18.ini",
+    "seed": 1,
+    "workers": 12,
+    "tests": [
+      "d0",
+      "d1",
+      "d2",
+      "d3"
+    ],
+    "d1_protocols": 48,
+    "d1_others": 5,
+    "d2_generations": 20,
+    "d2_sample": 20,
+    "name": "stage0_GP_1"
+  },
+  "population": 200,
+  "d0": {
+    "checks": 3671,
+    "max_abs_diff": 0.0,
+    "fitness_equal_failed": 0,
+    "fitness_equal_checked": 3671,
+    "seconds": 0.7072690000004513
+  },
+  "d1": {
+    "checks": 48,
+    "max_abs_diff": 0.0,
+    "fitness_equal_failed": 0,
+    "fitness_equal_checked": 48,
+    "metrics_equal_failed": 0,
+    "metrics_equal_checked": 48,
+    "seconds": 69.93248470000071
+  },
+  "d2_reevaluation": {
+    "checks": 400,
+    "max_abs_diff": 0.0,
+    "fitness_equal_failed": 0,
+    "fitness_equal_checked": 400
+  },
+  "d2_elites": {
+    "checks": 6,
+    "max_abs_diff": 0.0,
+    "fitness_equal_failed": 0,
+    "fitness_equal_checked": 6
+  },
+  "d2_seconds": 841.8291031000008,
+  "d3": {
+    "checks": 200,
+    "max_abs_diff": 0.0,
+    "fitness_equal_failed": 0,
+    "fitness_equal_checked": 200,
+    "equal_to_training_failed": 0,
+    "equal_to_training_checked": 4,
+    "seconds": 351.51315169999907
+  },
+  "all_equal": true
+}

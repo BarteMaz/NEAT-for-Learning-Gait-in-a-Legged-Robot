@@ -1,7 +1,13 @@
+from neat_walking_robot.training.clock import (
+    CLOCK_OBSERVATION_SIZE,
+    ClockParams,
+    ClockSignal,
+    clock_observation,
+)
 from neat_walking_robot.training.config import (
     TrainingConfig,
-    load_training_config,
     load_run_config,
+    load_training_config,
     save_training_config_to_json,
     save_training_config_to_pickle,
     to_json,
@@ -18,33 +24,33 @@ from neat_walking_robot.training.evaluation import (
     init_worker,
     make_policy,
 )
-from neat_walking_robot.training.fitness import (
-    FitnessParams,
-    FitnessFunction,
-    FITNESS
-)
+from neat_walking_robot.training.fitness import FITNESS, FitnessFunction, FitnessParams
 from neat_walking_robot.training.goals import (
     GoalParams,
     GoalTracker,
     NoGoal,
     create_goal_tracker,
-    generation_goal_seed
+    generation_goal_seed,
 )
 
 __all__ = [
+    "CLOCK_OBSERVATION_SIZE",
+    "FITNESS",
+    "ClockParams",
+    "ClockSignal",
     "EndReason",
     "EpisodeMetrics",
     "EpisodeParams",
-    "FitnessParams",
     "FitnessFunction",
+    "FitnessParams",
     "GoalParams",
     "GoalTracker",
     "NoGoal",
     "TrainingConfig",
+    "clock_observation",
+    "create_goal_tracker",
     "eval_genome",
     "eval_genomes",
-    "FITNESS",
-    "create_goal_tracker",
     "generation_goal_seed",
     "init_worker",
     "load_run_config",

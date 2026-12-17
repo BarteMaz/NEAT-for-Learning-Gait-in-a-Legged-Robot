@@ -1,8 +1,9 @@
 from dataclasses import dataclass
 from enum import Enum
+
 import numpy as np
 
-from neat_walking_robot.training.episode import EndReason, EpisodeMetrics
+from neat_walking_robot.training.episode import EpisodeMetrics
 
 
 @dataclass(frozen=True, kw_only=True)

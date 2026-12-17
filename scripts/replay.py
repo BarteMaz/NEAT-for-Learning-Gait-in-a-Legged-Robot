@@ -5,7 +5,9 @@ from pathlib import Path
 
 import neat
 import numpy as np
+import imageio
 import pybullet as p
+
 from neat_walking_robot.environments import BaseEnvironment, create_environment
 from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
@@ -20,7 +22,6 @@ def realtime(policy, delay):
         time.sleep(delay)
         return policy(obs)
     return wrapped
-
 
 def change_walls_opacity(env: BaseEnvironment, opacity: float, client_id: int) -> None:
     walls_id = [env.wall_back, env.wall_left, env.wall_right, env.wall_front]
@@ -109,6 +110,39 @@ class GoalMarkers:
     def paint(self, index: int, color: list[float]) -> None:
         if index < len(self.markers):
             p.changeVisualShape(self.markers[index], -1, rgbaColor=color, physicsClientId=self.client_id)
+
+
+class VideoRecorder:
+    def __init__(self, policy, video_writer: imageio.core.format.Format.Writer, frame_width: int, frame_height: int, client_id: int):
+        self.policy = policy
+        self.writer = video_writer
+        self.frame_width = frame_width
+        self.frame_height = frame_height
+        self.client_id = client_id
+        self.aspect_ratio = self.frame_width / self.frame_height
+        self.fov = 60
+        self.near = 0.01
+        self.far = 100
+
+    def __call__(self, observation):
+        action = self.policy(observation)
+        self.capture()
+        return action
+
+    def capture(self):
+        view_matrix = p.getDebugVisualizerCamera(physicsClientId=self.client_id)[2]
+        projection_matrix = p.computeProjectionMatrixFOV(self.fov, self.aspect_ratio, self.near, self.far)
+        image = p.getCameraImage(
+            width=self.frame_width,
+            height=self.frame_height,
+            viewMatrix=view_matrix,
+            projectionMatrix=projection_matrix,
+            renderer=p.ER_BULLET_HARDWARE_OPENGL,
+            physicsClientId=self.client_id
+        )
+        frame = np.reshape(np.array(image[2], dtype=np.uint8), (self.frame_height, self.frame_width, 4))[:,:,:3]
+        self.writer.append_data(frame)
+
 
 # follow camera: third person, behind and slightly above the trunk; F switches it on and off
 FOLLOW_KEY = ord("f")
@@ -217,8 +251,18 @@ def main(arguments):
     realtime_policy = FollowCamera(realtime_policy, robot, client)
     print("F in the simulation window: the camera follows the robot on/off")
 
-    # run episode
-    metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, goal_seed)
+    if arguments.record is not None:
+        recording_path = PROJECT_ROOT / "figures" / arguments.series / arguments.run_name
+        fps = 1 / (dt * training_config.episode_params.k)
+        recording_path.mkdir(parents=True, exist_ok=True)
+        writer = imageio.get_writer(recording_path / f"{arguments.record}.mp4", fps=fps, macro_block_size=1)
+        realtime_policy = VideoRecorder(realtime_policy, writer, 1920, 1080, client)
+        try:
+            metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, goal_seed)
+        finally:
+            writer.close()
+    else:
+        metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, goal_seed)
     p.disconnect(physicsClientId=client)
 
     # results
@@ -239,6 +283,7 @@ if __name__ == "__main__":
     parser.add_argument("--delay", type=int, default=1)
     parser.add_argument("--generation", type=int, default=None,
                         help="replay the best genome of this generation instead of the winner")
+    parser.add_argument("--record", type=str, default=None, help="Record the replay of the best genome")
     args = parser.parse_args()
 
     main(args)

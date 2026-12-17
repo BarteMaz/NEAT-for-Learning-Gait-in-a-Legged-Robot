@@ -1,0 +1,14 @@
+{
+  "series": "rough_stage_3_2026-12-14",
+  "name": "GP_rough_a60",
+  "generations": 300,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 13559.5275959,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "82ed94343b8d32089811d4a17a72cc66354d36a6",
+    "dirty": true
+  },
+  "restored_from": "flat_stage_2_2026-12-13/GP_a60_2_2026-12-13_17-31-36/neat-checkpoint-300"
+}

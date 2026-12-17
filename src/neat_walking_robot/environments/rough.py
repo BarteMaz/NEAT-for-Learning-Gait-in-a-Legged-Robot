@@ -3,7 +3,6 @@ from dataclasses import dataclass
 import numpy as np
 import pybullet as p
 
-
 from neat_walking_robot.environments.base import BaseEnvironment, BaseEnvironmentData
 
 

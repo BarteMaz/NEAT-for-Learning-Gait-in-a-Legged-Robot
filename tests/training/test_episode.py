@@ -43,10 +43,15 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
   training/goals.py with the environment's arena, the pose after reset and goal_seed (default 0).
   goal_progress_list: one entry per executed action (as the height): decrease of the distance to the active
   goal / (k * dt); goals_reached and goals (all goals, [] without the task). Reaching a goal ends nothing.
+- (2026-12-17) EpisodeParams.clock (default None): with a clock the policy gets 2 more values at the end of
+  the observation, clock_observation(clock, n * k * dt) for action n (phase 0 at the first action); the
+  rest of the observation is the same as without the clock. Without it the observation keeps 32 values.
+  EpisodeParams pickled before the clock field existed load with clock None.
 """
 
 import dataclasses
 import math
+import pickle
 
 import numpy as np
 import pybullet as p
@@ -55,6 +60,12 @@ import pytest
 from neat_walking_robot.environments import BaseEnvironmentData, FlatEnvironment
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import SimulationData, prepare_simulation
+from neat_walking_robot.training.clock import (
+    CLOCK_OBSERVATION_SIZE,
+    ClockParams,
+    ClockSignal,
+    clock_observation,
+)
 from neat_walking_robot.training.episode import EndReason, EpisodeParams, run_episode
 from neat_walking_robot.training.goals import GoalParams
 
@@ -811,3 +822,28 @@ def test_goal_seed_decides_the_goals_and_the_robot_does_not(goal_world):
     c = run_episode(robot, env, stand, DT, turning, goal_seed=6)
     assert a.goals[0] == pytest.approx(b.goals[0], abs=1e-9)
     assert a.goals[0] != pytest.approx(c.goals[0], abs=1e-3)
+
+
+# --- clock inputs (2026-12-17) ------------------------------------------------
+
+@pytest.mark.parametrize("signal", list(ClockSignal))
+def test_clock_adds_two_values_of_the_time_of_the_action(world, signal):
+    env, robot = world
+    clock = ClockParams(signal=signal, frequency=3.0)
+    without, with_clock = [], []
+    run_episode(robot, env, recording(stand, without), DT, EPISODE)
+    run_episode(robot, env, recording(stand, with_clock), DT, dataclasses.replace(EPISODE, clock=clock))
+    assert len(with_clock) == N_ACTIONS
+    for n, (a, b) in enumerate(zip(without, with_clock)):
+        assert a.shape == (OBS_LEN,) and b.shape == (OBS_LEN + CLOCK_OBSERVATION_SIZE,)
+        assert np.array_equal(b[:OBS_LEN], a)  # the rest of the observation is untouched
+        assert np.array_equal(b[OBS_LEN:], clock_observation(clock, n * EPISODE.k * DT))
+
+
+def test_episode_params_pickled_before_the_clock_load_without_it():
+    """training_config.pkl of the runs before 2026-12-17 hold EpisodeParams without the clock field."""
+    state = dict(EPISODE.__dict__)
+    del state["clock"]
+    legacy = object.__new__(EpisodeParams)
+    legacy.__dict__.update(state)
+    assert pickle.loads(pickle.dumps(legacy)).clock is None

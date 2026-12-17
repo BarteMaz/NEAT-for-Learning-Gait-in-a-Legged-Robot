@@ -1,23 +1,28 @@
 import json
 import pickle
-import neat
-import numpy as np
 from dataclasses import MISSING, asdict, dataclass, fields, replace
 from enum import Enum
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 from neat_walking_robot.environments import (
     BaseEnvironmentData,
     EnvironmentType,
-    get_environment_data_type
+    get_environment_data_type,
 )
 from neat_walking_robot.robot import A1_ROBOT_SPEC, RobotSpec
 from neat_walking_robot.simulation import SimulationData
+from neat_walking_robot.training.clock import ClockParams, ClockSignal
 from neat_walking_robot.training.episode import EpisodeParams
-from neat_walking_robot.training.fitness import GOAL_FITNESS, FitnessParams, FitnessFunction
+from neat_walking_robot.training.fitness import (
+    GOAL_FITNESS,
+    FitnessFunction,
+    FitnessParams,
+)
 from neat_walking_robot.training.goals import GoalParams, GoalTracker
+
 
 @dataclass(frozen=True, kw_only=True)
 class TrainingConfig:
@@ -95,13 +100,28 @@ def _load_goal(episode: dict, env_data: BaseEnvironmentData) -> GoalParams | Non
         return None
     section = episode["goal"]
     if not isinstance(section, dict):
-        raise ValueError(f"'episode.goal' must be a mapping of goal parameters, got {section!r}")
+        raise TypeError(f"'episode.goal' must be a mapping of goal parameters, got {section!r}")
     _check_keys("episode.goal", section, {f.name for f in fields(GoalParams)})
     _check_required("episode.goal", section, _required_fields(GoalParams))
     goal_params = GoalParams(**section)
     tracker = GoalTracker(goal_params, (env_data.track_length, env_data.track_width))
     tracker.reset(env_data.start_pos, 0.0, seed=0)
     return goal_params
+
+
+def _load_clock(episode: dict) -> ClockParams | None:
+    """Clock inputs from 'episode.clock'; None when the key is absent (no clock inputs).
+
+    The section must be a mapping with `signal` (a ClockSignal value) and `frequency` [Hz].
+    """
+    if "clock" not in episode:
+        return None
+    section = episode["clock"]
+    if not isinstance(section, dict):
+        raise TypeError(f"'episode.clock' must be a mapping of clock parameters, got {section!r}")
+    _check_keys("episode.clock", section, {f.name for f in fields(ClockParams)})
+    _check_required("episode.clock", section, _required_fields(ClockParams))
+    return ClockParams(signal=ClockSignal(section["signal"]), frequency=float(section["frequency"]))
 
 
 def load_training_config(path: Path, seed: int) -> TrainingConfig:
@@ -130,7 +150,7 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     robot_spec = replace(ROBOT_SPECS[robot["spec"]], **_lists_to_tuples(robot.get("overrides") or {}))
 
     episode = raw["episode"]
-    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal"})
+    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal", "clock"})
     _check_required("episode", episode, {"episode_time", "k"})
     # optional; a quoted "false" would be a non-empty string, i.e. true, so only a YAML bool is accepted
     if "end_on_body_contact" in episode and not isinstance(episode["end_on_body_contact"], bool):
@@ -138,7 +158,10 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
 
     # optional goal task: absent = switched off; checked against the arena before the run starts
     goal_params = _load_goal(episode, env_data)
-    episode_params = EpisodeParams(**{key: value for key, value in episode.items() if key != "goal"}, goal=goal_params)
+    # optional clock inputs: absent = switched off
+    clock_params = _load_clock(episode)
+    episode_params = EpisodeParams(**{key: value for key, value in episode.items() if key not in ("goal", "clock")},
+                                   goal=goal_params, clock=clock_params)
 
     fitness = raw["fitness"]
     _check_keys("fitness", fitness, {"function", "params"})

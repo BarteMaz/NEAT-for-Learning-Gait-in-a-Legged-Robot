@@ -9,7 +9,7 @@ from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training.config import TrainingConfig
 from neat_walking_robot.training.episode import EpisodeParams, run_episode
-from neat_walking_robot.training.fitness import FitnessParams, FITNESS
+from neat_walking_robot.training.fitness import FITNESS, FitnessParams
 
 _worker = {}
 

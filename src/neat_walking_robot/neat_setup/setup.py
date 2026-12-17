@@ -1,5 +1,6 @@
-from pathlib import Path
 import math
+from pathlib import Path
+
 import neat
 
 
