@@ -45,6 +45,8 @@ import json
 import math
 from pathlib import Path
 
+import neat
+import numpy as np
 import pytest
 import yaml
 
@@ -54,12 +56,15 @@ from neat_walking_robot.environments import (
     RoughEnvironmentData,
     create_environment,
 )
+from neat_walking_robot.neat_setup.setup import load_neat_config
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import config as cfg
 from neat_walking_robot.training.clock import ClockParams, ClockSignal
 from neat_walking_robot.training.fitness import FitnessFunction
 from neat_walking_robot.training.goals import GoalParams
+from neat_walking_robot.training.kick import KickParams
+from neat_walking_robot.training.symmetry import SymmetryParams, SymmetryPattern
 
 G = 9.81
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -582,3 +587,133 @@ def test_clock_series_files_are_stage_0_with_only_the_clock_added():
     assert len(old) == len(new)
     assert [(a, b) for a, b in zip(old, new) if a != b] == [
         ("num_inputs              = 32", "num_inputs              = 34")]
+
+
+# --- kick and symmetry (2026-12-18) ---------------------------------------------
+# episode.kick {duration, velocity} and episode.symmetry {pattern} are optional (absent = off), mappings (TypeError
+# otherwise) checked like episode.clock. kick.duration must be shorter than episode_time; symmetry needs the clock
+# and a whole number of actions per clock period, checked while loading. Series E2: tconfig_stand_clock_sc30.yaml
+# and tconfig_goal_clock_sc30_sym.yaml are tconfig_goal_clock_sc30.yaml with only their changes;
+# PD25_t18_clock_sym.ini is PD25_t18_clock.ini with 3 outputs.
+
+KICK = {"duration": 0.5, "velocity": 0.15}
+
+
+def test_kick_and_symmetry_come_from_the_file_with_the_other_episode_keys(load_modified, default):
+    assert default.episode_params.kick is None and default.episode_params.symmetry is None
+    loaded = load_modified(_change(episode={"kick": KICK, "clock": CLOCK, "symmetry": {"pattern": "trot"}, "k": 8}))
+    assert loaded.episode_params.kick == KickParams(duration=0.5, velocity=0.15)
+    assert loaded.episode_params.symmetry == SymmetryParams(pattern=SymmetryPattern.TROT)
+    assert loaded.episode_params.clock == ClockParams(signal=ClockSignal.SIN_COS, frequency=3.0)
+    assert loaded.episode_params.k == 8
+
+
+@pytest.mark.parametrize("episode, match", [
+    ({"kick": {"duration": 0.5, "velocty": 0.15}}, "velocty"),
+    ({"kick": {"duration": 0.5}}, "velocity"),
+    ({"kick": {"duration": 0.5, "velocity": 1.5}}, "velocity"),
+    ({"kick": {"duration": 30.0, "velocity": 0.15}}, "episode_time"),
+    ({"symmetry": {"pattern": "trot"}}, "clock"),
+    ({"symmetry": {"pattern": "gallop"}, "clock": CLOCK}, "gallop"),
+    ({"symmetry": {"pattern": "trot", "leader": "FL"}, "clock": CLOCK}, "leader"),
+    ({"symmetry": {"pattern": "trot"}, "clock": {"signal": "sin_cos", "frequency": 7.0}}, "whole number"),
+])
+def test_invalid_kick_or_symmetry_fails_while_loading(load_modified, episode, match):
+    with pytest.raises(ValueError, match=match):
+        load_modified(_change(episode=episode))
+
+
+@pytest.mark.parametrize("key", ["kick", "symmetry"])
+def test_empty_kick_or_symmetry_section_fails_with_type_error(load_modified, key):
+    with pytest.raises(TypeError, match=f"episode.{key}"):
+        load_modified(_change(episode={key: None}))
+
+
+def test_kick_and_symmetry_are_saved_in_the_json_of_the_run(load_modified, tmp_path):
+    loaded = load_modified(_change(episode={"kick": KICK, "clock": CLOCK, "symmetry": {"pattern": "trot"}}))
+    cfg.save_training_config_to_json(loaded, tmp_path)
+    saved = json.loads((tmp_path / "training_config.json").read_text(encoding="utf-8"))
+    assert saved["episode_params"]["kick"] == KICK
+    assert saved["episode_params"]["symmetry"] == {"pattern": "TROT"}
+
+
+def test_posture_sigma_comes_from_the_file(load_modified):
+    loaded = load_modified(_change(fitness={"function": "posture_x_height", "params": {"posture_sigma": 0.8}}))
+    assert loaded.fitness_function == FitnessFunction.POSTURE
+    assert loaded.fitness_params.posture_sigma == pytest.approx(0.8)
+
+
+def test_e2_files_are_the_e1_sc30_file_with_only_their_changes():
+    sc30 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal_clock_sc30.yaml", seed=0)
+
+    stand = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_stand_clock_sc30.yaml", seed=0)
+    assert stand.fitness_function == FitnessFunction.POSTURE
+    # velocity 0.15 lowered to 0.10 by the user after the first standing test (2026-12-18)
+    assert stand.episode_params.kick == KickParams(duration=0.5, velocity=0.10)
+    assert stand.episode_params.goal.new_goals_every_generation
+    assert (stand.fitness_params.posture_sigma, stand.episode_params.episode_time) == (0.5, 10)
+    expected = dataclasses.replace(
+        sc30,
+        episode_params=dataclasses.replace(sc30.episode_params, episode_time=10, kick=stand.episode_params.kick,
+                                           goal=dataclasses.replace(sc30.episode_params.goal,
+                                                                    new_goals_every_generation=True)),
+        fitness_function=FitnessFunction.POSTURE,
+        fitness_params=dataclasses.replace(sc30.fitness_params, goal_bonus=0.0),
+    )
+    assert stand == expected
+
+    sym = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal_clock_sc30_sym.yaml", seed=0)
+    assert sym.episode_params.symmetry == SymmetryParams(pattern=SymmetryPattern.TROT)
+    assert dataclasses.replace(sym, episode_params=dataclasses.replace(sym.episode_params, symmetry=None)) == sc30
+
+    neat_configs = REPO_ROOT / "configs" / "neat"
+    old = (neat_configs / "PD25_t18_clock.ini").read_text().splitlines()
+    new = (neat_configs / "PD25_t18_clock_sym.ini").read_text().splitlines()
+    assert len(old) == len(new)
+    assert [(a, b) for a, b in zip(old, new) if a != b] == [
+        ("num_outputs             = 12", "num_outputs             = 3")]
+
+
+# --- centred joint inputs and the start from the zero network (2026-12-18) -------------
+# robot.overrides {center_joint_positions: true} switches the centring on (RobotSpec field). The _c files are their
+# files without _c with only that override (and the comment) changed. U_t18_clock_null.ini: PD25_t18_clock.ini
+# that starts from the network that outputs 0 (unconnected, weights and biases initialised to 0), without bias
+# mutation and with weight_mutate_power 0.1; _null_p03 the same with 0.3.
+
+def test_centring_comes_from_the_robot_overrides(load_modified, default):
+    assert default.robot_spec.center_joint_positions is False
+    loaded = load_modified(_change(robot={"overrides": {"center_joint_positions": True}}))
+    assert loaded.robot_spec == dataclasses.replace(A1_ROBOT_SPEC, center_joint_positions=True)
+
+
+@pytest.mark.parametrize("name", ["tconfig_stand_clock_sc30", "tconfig_goal_clock_sc30", "tconfig_goal_clock_sc30_sym"])
+def test_centred_files_differ_only_by_the_centring(name):
+    plain = cfg.load_training_config(TRAIN_CONFIGS / f"{name}.yaml", seed=0)
+    centred = cfg.load_training_config(TRAIN_CONFIGS / f"{name}_c.yaml", seed=0)
+    assert centred.robot_spec.center_joint_positions is True
+    assert dataclasses.replace(centred, robot_spec=plain.robot_spec) == plain
+
+
+def _ini_changes(old: str, new: str) -> list:
+    neat_configs = REPO_ROOT / "configs" / "neat"
+    a = (neat_configs / old).read_text().splitlines()
+    b = (neat_configs / new).read_text().splitlines()
+    assert len(a) == len(b)
+    return [(x.split("=")[0].strip(), y.split("=")[1].strip()) for x, y in zip(a, b) if x != y]
+
+
+def test_null_ini_starts_from_the_zero_network_without_bias_mutation():
+    assert _ini_changes("PD25_t18_clock.ini", "U_t18_clock_null.ini") == [
+        ("initial_connection", "unconnected"), ("bias_init_stdev", "0.0"), ("bias_mutate_rate", "0.0"),
+        ("weight_init_stdev", "0.0"), ("weight_mutate_power", "0.1")]
+    assert _ini_changes("U_t18_clock_null.ini", "U_t18_clock_null_p03.ini") == [("weight_mutate_power", "0.3")]
+
+
+@pytest.mark.parametrize("ini", ["U_t18_clock_null.ini", "U_t18_clock_null_p03.ini"])
+def test_null_ini_networks_output_zero_for_any_input(ini):
+    config = load_neat_config(REPO_ROOT / "configs" / "neat" / ini)
+    population = neat.Population(config, seed=0)
+    rng = np.random.default_rng(0)
+    for genome in list(population.population.values())[:20]:
+        net = neat.nn.FeedForwardNetwork.create(genome, config)
+        assert net.activate(list(rng.uniform(-1, 1, 34))) == [0.0] * 12

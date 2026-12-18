@@ -22,6 +22,12 @@ from neat_walking_robot.training.fitness import (
     FitnessParams,
 )
 from neat_walking_robot.training.goals import GoalParams, GoalTracker
+from neat_walking_robot.training.kick import KickParams
+from neat_walking_robot.training.symmetry import (
+    SymmetryExpander,
+    SymmetryParams,
+    SymmetryPattern,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,6 +130,32 @@ def _load_clock(episode: dict) -> ClockParams | None:
     return ClockParams(signal=ClockSignal(section["signal"]), frequency=float(section["frequency"]))
 
 
+def _load_kick(episode: dict) -> KickParams | None:
+    """Random kick at the start from 'episode.kick' (duration [s], velocity [fraction of the maximum]);
+    None when the key is absent."""
+    if "kick" not in episode:
+        return None
+    section = episode["kick"]
+    if not isinstance(section, dict):
+        raise TypeError(f"'episode.kick' must be a mapping of kick parameters, got {section!r}")
+    _check_keys("episode.kick", section, {f.name for f in fields(KickParams)})
+    _check_required("episode.kick", section, _required_fields(KickParams))
+    return KickParams(duration=float(section["duration"]), velocity=float(section["velocity"]))
+
+
+def _load_symmetry(episode: dict) -> SymmetryParams | None:
+    """Symmetry imposed by the controller from 'episode.symmetry' (pattern: a SymmetryPattern value); None
+    when the key is absent."""
+    if "symmetry" not in episode:
+        return None
+    section = episode["symmetry"]
+    if not isinstance(section, dict):
+        raise TypeError(f"'episode.symmetry' must be a mapping of symmetry parameters, got {section!r}")
+    _check_keys("episode.symmetry", section, {f.name for f in fields(SymmetryParams)})
+    _check_required("episode.symmetry", section, _required_fields(SymmetryParams))
+    return SymmetryParams(pattern=SymmetryPattern(section["pattern"]))
+
+
 def load_training_config(path: Path, seed: int) -> TrainingConfig:
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
@@ -150,7 +182,7 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     robot_spec = replace(ROBOT_SPECS[robot["spec"]], **_lists_to_tuples(robot.get("overrides") or {}))
 
     episode = raw["episode"]
-    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal", "clock"})
+    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal", "clock", "kick", "symmetry"})
     _check_required("episode", episode, {"episode_time", "k"})
     # optional; a quoted "false" would be a non-empty string, i.e. true, so only a YAML bool is accepted
     if "end_on_body_contact" in episode and not isinstance(episode["end_on_body_contact"], bool):
@@ -160,8 +192,18 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     goal_params = _load_goal(episode, env_data)
     # optional clock inputs: absent = switched off
     clock_params = _load_clock(episode)
-    episode_params = EpisodeParams(**{key: value for key, value in episode.items() if key not in ("goal", "clock")},
-                                   goal=goal_params, clock=clock_params)
+    # optional kick at the start and symmetry of the controller (2026-12-18): absent = switched off
+    kick_params = _load_kick(episode)
+    symmetry_params = _load_symmetry(episode)
+    sections = ("goal", "clock", "kick", "symmetry")
+    episode_params = EpisodeParams(**{key: value for key, value in episode.items() if key not in sections},
+                                   goal=goal_params, clock=clock_params, kick=kick_params, symmetry=symmetry_params)
+    # the policy must get some actions after the kick, otherwise posture_x_height divides by zero
+    if kick_params is not None and kick_params.duration >= episode_params.episode_time:
+        raise ValueError(f"episode.kick.duration ({kick_params.duration} s) must be shorter than episode_time")
+    # symmetry needs the clock and a whole number of actions per clock period: checked before the run starts
+    if symmetry_params is not None:
+        SymmetryExpander(symmetry_params, clock_params, episode_params.k * simulation_data.dt)
 
     fitness = raw["fitness"]
     _check_keys("fitness", fitness, {"function", "params"})

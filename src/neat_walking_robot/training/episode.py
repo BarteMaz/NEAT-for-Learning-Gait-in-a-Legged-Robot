@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 import numpy as np
@@ -9,6 +9,8 @@ from neat_walking_robot.environments import BaseEnvironment
 from neat_walking_robot.robot import Robot
 from neat_walking_robot.training.clock import ClockParams, clock_observation
 from neat_walking_robot.training.goals import GoalParams, create_goal_tracker
+from neat_walking_robot.training.kick import KickParams, kick_actions
+from neat_walking_robot.training.symmetry import SymmetryExpander, SymmetryParams
 
 
 class EndReason(Enum):
@@ -24,6 +26,8 @@ class EpisodeParams:
     k: int
     goal: GoalParams | None = None
     clock: ClockParams | None = None  # None = no clock inputs (observation without the 2 clock values)
+    kick: KickParams | None = None  # random actions at the start instead of the policy's (2026-12-18)
+    symmetry: SymmetryParams | None = None  # the policy drives FR only, the other legs copy it (2026-12-18)
     end_on_body_contact: bool = True
     def __post_init__(self):
         if self.episode_time <= 0:
@@ -49,6 +53,10 @@ class EpisodeMetrics:
     goal_progress_list: list[float]
     goals_reached: int
     goals: list[tuple[float, float]]
+    # (2026-12-18) sum over the joints of (angle - standing angle)^2 after every action [rad^2], and the
+    # number of actions taken by the kick at the start (the policy's actions come after them)
+    posture_error_list: list[float] = field(default_factory=list)
+    kick_actions: int = 0
 
     def __str__(self) -> str:
         if len(self.body_contact_detection_list) > 0:
@@ -122,6 +130,12 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     goal_tracker.reset((start_x, start_y), start_yaw, goal_seed)
     goal_progress_list = []
 
+    # KICK AND SYMMETRY
+    kick = kick_actions(params.kick, params.k * dt, len(robot.moving_joints), goal_seed)
+    expander = None if params.symmetry is None else SymmetryExpander(params.symmetry, params.clock, params.k * dt)
+    rest = np.array([robot.rest_position[name] for name in robot.moving_joints])
+    posture_error_list = []
+
     # METRICS VARIABLES
     max_distance = 0.0
     episode_duration = 0.0
@@ -149,7 +163,12 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     for n in range(action_number):
         observation = np.concatenate([robot.get_observation(), goal_tracker.observation(current_x, current_y, yaw),
                                       clock_observation(params.clock, n * params.k * dt)])
-        action = policy(observation)
+        if n < len(kick):
+            action = kick[n]
+        else:
+            action = policy(observation)
+            if expander is not None:
+                action = expander(action)
         robot.apply_action(action)
 
         # step simulation
@@ -174,6 +193,10 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         # calculate distance from starting point
         current_distance = np.sqrt((current_x - start_x) ** 2 + (current_y - start_y) ** 2)
         max_distance = max(max_distance, current_distance)
+
+        # deviation of the joints from the standing pose
+        angles = np.array([state[0] for state in robot.get_joints_state().values()])
+        posture_error_list.append(float(((angles - rest) ** 2).sum()))
 
         # register body height in current step
         body_height_list.append(current_z - env.get_ground_level(current_x, current_y))
@@ -257,6 +280,8 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         goal_progress_list=goal_progress_list,
         goals_reached=goal_tracker.goals_reached,
         goals=goal_tracker.goals,
+        posture_error_list=posture_error_list,
+        kick_actions=len(kick),
     )
 
     return measurements

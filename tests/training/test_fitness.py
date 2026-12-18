@@ -45,6 +45,7 @@ The functions are pure, so these tests need no simulator.
 """
 
 import dataclasses
+import math
 
 import pytest
 
@@ -60,6 +61,7 @@ from neat_walking_robot.training.fitness import (
     fr_toe_path,
     front_toes_path,
     goal_progress_x_height,
+    posture_x_height,
     radial_velocity_x_height,
     rear_toes_path,
     rl_toe_path,
@@ -391,7 +393,7 @@ def test_yaml_names_of_the_fitness_functions(value, member):
 
 
 def test_fitness_params_fields_and_height_defaults():
-    assert [f.name for f in dataclasses.fields(FitnessParams)] == ["goal_bonus", "height_low", "height_high"]
+    assert [f.name for f in dataclasses.fields(FitnessParams)] == ["goal_bonus", "height_low", "height_high", "posture_sigma"]
     assert (PARAMS.height_low, PARAMS.height_high) == (LOW, HIGH)
     for removed in ("time_weight", "penalty"):
         with pytest.raises(TypeError):
@@ -445,3 +447,77 @@ def test_gp_adds_the_bonus_per_goal_and_gates_only_the_progress():
     m = metrics(0.0, heights=[0.19, 0.05] + [UPRIGHT] * (STEPS - 2), contacts=[False, False, True] + [False] * (STEPS - 3),
                 progress=[0.4] * STEPS, goals_reached=3)
     assert goal_progress_x_height(m, params) == pytest.approx((0.4 * 0.5 + 0.4 * (STEPS - 3)) / STEPS + 3 * 0.1)
+
+
+# --- posture_x_height: standing stage of series E2 (2026-12-18) ---------------------------
+# Contract: s_t as in DH; c_t = exp(-posture_error_list[t] / posture_sigma^2) (posture_error = sum over the joints
+# of (q - q_rest)^2). posture_x_height = sum over the executed actions AFTER the kick (t >= kick_actions) of
+# c_t * s_t, divided by the PLANNED actions after the kick (number_of_steps - kick_actions). 1 = the standing
+# pose, upright, during the whole episode after the kick. FitnessParams.posture_sigma: default 0.5 rad, > 0.
+# Not a goal function (no goal task needed).
+
+
+def posture_metrics(errors, kick: int = 0, heights=None, contacts=None, steps: int = STEPS) -> EpisodeMetrics:
+    heights = [UPRIGHT] * len(errors) if heights is None else heights
+    return dataclasses.replace(metrics(0.0, heights=heights, contacts=contacts, steps=steps),
+                               posture_error_list=list(errors), kick_actions=kick)
+
+
+def test_posture_sigma_defaults_to_half_a_radian_and_must_be_positive():
+    assert PARAMS.posture_sigma == 0.5
+    for sigma in (0.0, -0.1):
+        with pytest.raises(ValueError):
+            FitnessParams(posture_sigma=sigma)
+
+
+def test_standing_pose_upright_during_the_whole_episode_scores_one():
+    assert posture_x_height(posture_metrics([0.0] * STEPS), PARAMS) == pytest.approx(1.0)
+
+
+def test_posture_score_is_the_gaussian_of_the_error():
+    # 12 joints 0.15 rad off: error 0.27 rad^2, exp(-0.27 / 0.25) = 0.34 (the table of 2026-12-18)
+    assert posture_x_height(posture_metrics([12 * 0.15 ** 2] * STEPS), PARAMS) == pytest.approx(math.exp(-1.08))
+    errors = [0.0, 0.1, 0.25, 1.0, 0.05, 0.0, 0.3, 0.2, 0.0, 0.4]
+    expected = sum(math.exp(-e / 0.25) for e in errors) / STEPS
+    assert posture_x_height(posture_metrics(errors), PARAMS) == pytest.approx(expected)
+
+
+def test_sigma_comes_from_the_params():
+    m = posture_metrics([1.0] * STEPS)
+    assert posture_x_height(m, FitnessParams(posture_sigma=1.0)) == pytest.approx(math.exp(-1.0))
+    assert posture_x_height(m, FitnessParams(posture_sigma=2.0)) == pytest.approx(math.exp(-0.25))
+
+
+def test_actions_of_the_kick_do_not_count():
+    # the kick takes 4 of 10 actions; its errors are huge, the 6 actions after it are perfect
+    m = posture_metrics([9.0] * 4 + [0.0] * 6, kick=4, heights=[0.05] * 4 + [UPRIGHT] * 6,
+                        contacts=[True] * 4 + [False] * 6)
+    assert posture_x_height(m, PARAMS) == pytest.approx(1.0)
+
+
+def test_divides_by_the_planned_actions_after_the_kick_so_a_fall_scores_less():
+    # kick 4, 6 planned after it, only 3 run (a fall)
+    m = posture_metrics([0.0] * 7, kick=4, heights=[UPRIGHT] * 7)
+    assert posture_x_height(m, PARAMS) == pytest.approx(3 / 6)
+
+
+def test_height_gate_and_body_contact_apply_per_action():
+    m = posture_metrics([0.0] * STEPS, heights=[0.19, 0.05] + [UPRIGHT] * (STEPS - 2),
+                        contacts=[False, False, True] + [False] * (STEPS - 3))
+    assert posture_x_height(m, PARAMS) == pytest.approx((0.5 + (STEPS - 3)) / STEPS)
+
+
+def test_posture_couples_the_error_and_the_gate_of_the_same_action():
+    m = posture_metrics([0.0, 9.0] * (STEPS // 2), heights=[UPRIGHT, 0.0] * (STEPS // 2))
+    assert posture_x_height(m, PARAMS) == pytest.approx(0.5)
+
+
+def test_posture_rejects_lists_of_different_lengths():
+    with pytest.raises(ValueError):
+        posture_x_height(posture_metrics([0.0] * 5, heights=[UPRIGHT] * 6), PARAMS)
+
+
+def test_posture_is_registered_and_needs_no_goal_task():
+    assert FITNESS[FitnessFunction.POSTURE] is posture_x_height
+    assert FitnessFunction("posture_x_height") == FitnessFunction.POSTURE
+    assert FitnessFunction.POSTURE not in GOAL_FITNESS

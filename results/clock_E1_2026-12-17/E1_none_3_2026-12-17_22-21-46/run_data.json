@@ -1,6 +1,7 @@
 {
   "series": "clock_E1_2026-12-17",
-  "name": "E1_none",
+  "name": "flat_stage_GP",
+  "trained_as" : "E1_none",
   "generations": 300,
   "num_workers": 12,
   "pop_size": 200,

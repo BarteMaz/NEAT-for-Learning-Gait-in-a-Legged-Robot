@@ -11,11 +11,14 @@ class FitnessParams:
     goal_bonus: float = 0.0
     height_low: float= 0.13
     height_high: float= 0.25
+    posture_sigma: float = 0.5  # [rad] width of the pose kernel of posture_x_height (2026-12-18)
     def __post_init__(self):
         if self.goal_bonus < 0 or self.goal_bonus > 1:
             raise ValueError("Goal bonus must be between 0 and 1")
         if not (0.0 <= self.height_low < self.height_high):
             raise ValueError("Height parameters must satisfy 0 <= height_low < height_high")
+        if self.posture_sigma <= 0:
+            raise ValueError("posture_sigma must be greater than 0")
 
 def distance(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
     return metrics.max_distance
@@ -83,6 +86,15 @@ def goal_progress_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParam
     )
     return progress_sum / metrics.number_of_steps + fitness_params.goal_bonus * metrics.goals_reached
 
+def posture_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    """Standing (2026-12-18): mean over the actions after the kick of exp(-|q - q_rest|^2 / sigma^2), 1 in the
+    standing pose, times the height gate; divided by the planned actions after the kick, so a fall scores less."""
+    start = metrics.kick_actions
+    closeness = [float(np.exp(-e / fitness_params.posture_sigma ** 2)) for e in metrics.posture_error_list[start:]]
+    score = _posture_score(closeness, metrics.body_height_list[start:], metrics.body_contact_detection_list[start:],
+                           fitness_params)
+    return score / (metrics.number_of_steps - start)
+
 def _posture_score(metric: list[float], height: list[float], contact: list[bool], params: FitnessParams):
     score = 0.0
     low = params.height_low
@@ -104,6 +116,7 @@ class FitnessFunction(Enum):
     VH = "velocity_x_height"
     VR = "radial_velocity_x_height"
     GP = "goal_progress_x_height"
+    POSTURE = "posture_x_height"
 
 
 FITNESS = {
@@ -119,6 +132,7 @@ FITNESS = {
     FitnessFunction.VH: velocity_x_height,
     FitnessFunction.VR: radial_velocity_x_height,
     FitnessFunction.GP: goal_progress_x_height,
+    FitnessFunction.POSTURE: posture_x_height,
 }
 
 # fitness functions that need the goal task (episode.goal in the training config)

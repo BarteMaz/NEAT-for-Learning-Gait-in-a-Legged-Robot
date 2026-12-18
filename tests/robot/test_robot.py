@@ -30,6 +30,7 @@ The observation does not depend on the heading: no yaw, and no world-frame vecto
 
 import dataclasses
 import math
+import pickle
 
 import numpy as np
 import pybullet as p
@@ -39,6 +40,7 @@ from neat_walking_robot.environments import BaseEnvironmentData, FlatEnvironment
 from neat_walking_robot.robot.robot import (
     A1_ROBOT_SPEC,
     Robot,
+    RobotSpec,
     scale_to_neat_input,
     scale_to_velocity,
 )
@@ -546,3 +548,60 @@ def test_robot_uses_its_own_server(two_clients):
     finally:
         p.disconnect(alone)
     assert np.allclose(obs, reference, atol=1e-12)
+
+
+# --- centred joint angle inputs (2026-12-18) -----------------------------------
+# Contract: RobotSpec.center_joint_positions (default False). With True every joint angle input is
+# scale_to_neat_input(angle, limits) - scale_to_neat_input(rest angle, limits): 0 in the rest position, same scale,
+# not clipped; the other 18 values of the observation do not change. Without it the observation is as before.
+# A spec pickled before the field existed loads with False. Set in a training file by robot.overrides.
+
+CENTRED_SPEC = dataclasses.replace(A1_ROBOT_SPEC, center_joint_positions=True)
+
+
+def set_joint_angles(robot: Robot, angles: dict) -> None:
+    for name, angle in angles.items():
+        p.resetJointState(robot.robot_id, robot.moving_joints_id[name], angle, physicsClientId=robot.client_id)
+
+
+def test_joint_inputs_are_not_centred_by_default(robot):
+    assert A1_ROBOT_SPEC.center_joint_positions is False
+    assert set(robot.joint_input_offsets.values()) == {0.0}
+
+
+def test_centred_joint_inputs_are_zero_in_the_rest_position(client):
+    robot = make_robot(client, CENTRED_SPEC)
+    set_joint_angles(robot, A1_ROBOT_SPEC.rest_position)
+    assert np.allclose(robot.get_observation()[JOINT_POS], 0.0, atol=1e-9)
+
+
+@pytest.mark.parametrize("name, angle", [("FR_upper_joint", 0.3), ("RL_lower_joint", -2.2), ("FL_hip_joint", 0.4),
+                                         ("RR_upper_joint", THIGH_UPPER_LIMIT)])
+def test_centred_input_is_the_plain_input_shifted_by_the_rest_position(two_clients, name, angle):
+    plain, centred = make_robot(two_clients[0]), make_robot(two_clients[1], CENTRED_SPEC)
+    limits = plain.moving_joints_position_limits[name]
+    for robot in (plain, centred):
+        set_joint_angles(robot, {name: angle})
+    idx = plain.moving_joints.index(name)
+    shift = scale_to_neat_input(A1_ROBOT_SPEC.rest_position[name], limits)
+    assert centred.get_observation()[JOINT_POS][idx] == pytest.approx(
+        plain.get_observation()[JOINT_POS][idx] - shift, abs=1e-9)
+    assert centred.get_observation()[JOINT_POS][idx] == pytest.approx(
+        2 * (angle - A1_ROBOT_SPEC.rest_position[name]) / (limits[1] - limits[0]), abs=1e-9)
+
+
+def test_centring_changes_only_the_joint_angle_inputs(two_clients):
+    plain, centred = make_robot(two_clients[0]), make_robot(two_clients[1], CENTRED_SPEC)
+    a, b = plain.get_observation(), centred.get_observation()
+    assert np.array_equal(a[12:], b[12:])
+    offsets = np.array([centred.joint_input_offsets[name] for name in centred.moving_joints])
+    assert np.allclose(b[JOINT_POS], a[JOINT_POS] - offsets, atol=1e-12)
+    assert np.any(np.abs(offsets) > 0.25)  # thighs and calves really are shifted (0.30 and 0.34)
+
+
+def test_robot_spec_pickled_before_the_field_loads_uncentred():
+    legacy = RobotSpec.__new__(RobotSpec)
+    state = dict(A1_ROBOT_SPEC.__dict__)
+    del state["center_joint_positions"]
+    legacy.__dict__.update(state)
+    assert pickle.loads(pickle.dumps(legacy)).center_joint_positions is False

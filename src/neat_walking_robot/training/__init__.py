@@ -32,6 +32,12 @@ from neat_walking_robot.training.goals import (
     create_goal_tracker,
     generation_goal_seed,
 )
+from neat_walking_robot.training.kick import KickParams, kick_actions
+from neat_walking_robot.training.symmetry import (
+    SymmetryExpander,
+    SymmetryParams,
+    SymmetryPattern,
+)
 
 __all__ = [
     "CLOCK_OBSERVATION_SIZE",
@@ -45,7 +51,11 @@ __all__ = [
     "FitnessParams",
     "GoalParams",
     "GoalTracker",
+    "KickParams",
     "NoGoal",
+    "SymmetryExpander",
+    "SymmetryParams",
+    "SymmetryPattern",
     "TrainingConfig",
     "clock_observation",
     "create_goal_tracker",
@@ -53,6 +63,7 @@ __all__ = [
     "eval_genomes",
     "generation_goal_seed",
     "init_worker",
+    "kick_actions",
     "load_run_config",
     "load_training_config",
     "make_policy",

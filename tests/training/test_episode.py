@@ -70,6 +70,12 @@ from neat_walking_robot.training.clock import (
 )
 from neat_walking_robot.training.episode import EndReason, EpisodeParams, run_episode
 from neat_walking_robot.training.goals import GoalParams
+from neat_walking_robot.training.kick import KickParams, kick_actions
+from neat_walking_robot.training.symmetry import (
+    SymmetryExpander,
+    SymmetryParams,
+    SymmetryPattern,
+)
 
 DT = 1 / 240
 EPISODE = EpisodeParams(episode_time=2.0, k=4)  # 120 actions; short, so the tests stay fast
@@ -873,3 +879,139 @@ def test_recorder_stops_with_an_early_end(world):
                           recorder=lambda: calls.append(1))
     assert metrics.end_reason == EndReason.FALL
     assert len(calls) == 31 * EPISODE.k
+
+
+# --- kick at the start, posture error and symmetry (2026-12-18) -----------------
+# Contract: with EpisodeParams.kick the first kick_actions(kick, k * dt, 12, goal_seed) actions are applied
+# instead of the policy's (the policy is not called for them, also no symmetry); kick_actions = their number
+# (0 without a kick). posture_error_list: one entry per executed action, after its k physics steps: the sum over
+# the 12 joints of (angle - rest_position)^2. With EpisodeParams.symmetry the policy gives 3 actions, expanded
+# by SymmetryExpander (fresh for every episode). EpisodeParams pickled before 2026-12-18 load with kick and
+# symmetry None.
+
+KICK = KickParams(duration=0.25, velocity=0.15)  # 15 actions at k = 4, 240 Hz
+KICKED = dataclasses.replace(EPISODE, kick=KICK)
+
+
+def applied_actions(robot, monkeypatch) -> list:
+    actions = []
+    original = robot.apply_action
+
+    def spy(values):
+        actions.append(np.array(values, dtype=float))
+        return original(values)
+    monkeypatch.setattr(robot, "apply_action", spy)
+    return actions
+
+
+def rest_angles(robot) -> np.ndarray:
+    return np.array([robot.rest_position[name] for name in robot.moving_joints])
+
+
+def test_kick_replaces_the_first_actions_and_the_policy_is_not_called(world, monkeypatch):
+    env, robot = world
+    applied, observations = applied_actions(robot, monkeypatch), []
+    metrics = run_episode(robot, env, recording(stand, observations), DT, KICKED, goal_seed=5)
+    kick = kick_actions(KICK, ACTION_TIME, 12, 5)
+    assert metrics.kick_actions == len(kick) == 15
+    assert len(observations) == N_ACTIONS - 15
+    assert np.array_equal(np.array(applied[:15]), kick)
+    assert all(np.array_equal(a, np.zeros(12)) for a in applied[15:])
+
+
+def test_kick_follows_the_goal_seed(world, monkeypatch):
+    env, robot = world
+    applied = applied_actions(robot, monkeypatch)
+    run_episode(robot, env, stand, DT, KICKED, goal_seed=5)
+    run_episode(robot, env, stand, DT, KICKED, goal_seed=6)
+    assert not np.allclose(applied[0], applied[N_ACTIONS])
+
+
+def test_no_kick_by_default(world):
+    env, robot = world
+    assert EPISODE.kick is None and EPISODE.symmetry is None
+    assert run_episode(robot, env, stand, DT, EPISODE).kick_actions == 0
+
+
+def test_kick_moves_the_joints_away_from_the_standing_pose(world):
+    env, robot = world
+    still = run_episode(robot, env, stand, DT, EPISODE)
+    kicked = run_episode(robot, env, stand, DT, KICKED, goal_seed=5)
+    assert max(still.posture_error_list) < 0.01
+    assert kicked.posture_error_list[14] > 0.05
+
+
+def test_posture_error_is_the_squared_deviation_after_every_action(world):
+    env, robot = world
+    rest, after = rest_angles(robot), []
+    wave = make_wave()
+
+    def policy(obs):  # the pose before action n is the pose after action n - 1
+        after.append(np.array([s[0] for s in robot.get_joints_state().values()]))
+        return wave(obs)
+    metrics = run_episode(robot, env, policy, DT, EPISODE)
+    executed = len(metrics.body_height_list)
+    assert len(metrics.posture_error_list) == executed
+    for n in range(1, len(after)):
+        assert metrics.posture_error_list[n - 1] == pytest.approx(float(((after[n] - rest) ** 2).sum()))
+
+
+def test_posture_error_has_one_entry_per_executed_action_with_an_early_end(world):
+    env, robot = world
+    metrics = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.2, 0, 0))}), DT, EPISODE)
+    assert metrics.end_reason == EndReason.FALL
+    assert len(metrics.posture_error_list) == 31
+
+
+SYM_CLOCK = ClockParams(signal=ClockSignal.SIN_COS, frequency=3.0)  # 20 actions per period at k = 4, 240 Hz
+SYMMETRIC = dataclasses.replace(EPISODE, clock=SYM_CLOCK, symmetry=SymmetryParams(pattern=SymmetryPattern.TROT))
+
+
+def test_symmetry_expands_the_three_actions_of_the_policy(world, monkeypatch):
+    env, robot = world
+    applied = applied_actions(robot, monkeypatch)
+    state = {"n": 0}
+
+    def policy(obs):
+        state["n"] += 1
+        return 0.3 * np.sin(2 * math.pi * state["n"] / 20 + np.array([0.0, 1.0, 2.0]))
+    metrics = run_episode(robot, env, policy, DT, SYMMETRIC)
+    expected = SymmetryExpander(SYMMETRIC.symmetry, SYM_CLOCK, ACTION_TIME)
+    state["n"] = 0
+    for action in applied:
+        assert np.array_equal(action, expected(policy(None)))
+    assert len(applied) == len(metrics.body_height_list) > 10  # the robot may fall, so not always N_ACTIONS
+
+
+def test_symmetry_starts_with_an_empty_history_in_every_episode(world, monkeypatch):
+    env, robot = world
+    applied = applied_actions(robot, monkeypatch)
+    def ones(obs):
+        return np.ones(3)
+    first = run_episode(robot, env, ones, DT, SYMMETRIC)
+    run_episode(robot, env, ones, DT, SYMMETRIC)
+    second = applied[len(first.body_height_list)]
+    assert np.array_equal(second[3:9], np.zeros(6))  # FL and RR still wait for their delay
+
+
+def test_policy_with_twelve_actions_fails_with_symmetry(world):
+    env, robot = world
+    with pytest.raises(ValueError, match="3 actions"):
+        run_episode(robot, env, stand, DT, SYMMETRIC)
+
+
+def test_symmetry_does_not_apply_during_the_kick(world, monkeypatch):
+    env, robot = world
+    applied = applied_actions(robot, monkeypatch)
+    run_episode(robot, env, lambda obs: np.ones(3), DT, dataclasses.replace(SYMMETRIC, kick=KICK), goal_seed=5)
+    assert np.array_equal(np.array(applied[:15]), kick_actions(KICK, ACTION_TIME, 12, 5))
+    assert np.array_equal(applied[15][:3], np.ones(3))
+
+
+def test_episode_params_pickled_before_the_kick_load_without_it():
+    legacy = EpisodeParams.__new__(EpisodeParams)
+    state = dict(EPISODE.__dict__)
+    del state["kick"], state["symmetry"]
+    legacy.__dict__.update(state)
+    loaded = pickle.loads(pickle.dumps(legacy))
+    assert loaded.kick is None and loaded.symmetry is None

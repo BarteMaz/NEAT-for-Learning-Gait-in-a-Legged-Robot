@@ -21,6 +21,8 @@ class RobotSpec:
     max_joint_effort: float
     fall_threshold: float
     roll_and_pitch_scale: float
+    # (2026-12-18) joint angle inputs relative to the rest position: 0 = the standing pose (same scale as before)
+    center_joint_positions: bool = False
 
 
 
@@ -141,6 +143,14 @@ class Robot:
 
         self.moving_joints = tuple(self.moving_joints_id.keys())
 
+        # offset of every joint angle input: its value in the rest position, or 0 without centering
+        self.center_joint_positions = spec.center_joint_positions
+        self.joint_input_offsets = {
+            name: scale_to_neat_input(self.rest_position[name], self.moving_joints_position_limits[name])
+            if self.center_joint_positions else 0.0
+            for name in self.moving_joints
+        }
+
         # initialize by reset()
         self.start_base_position = None
         self.start_base_orientation = None
@@ -247,7 +257,8 @@ class Robot:
         toes_contacts_list = [x for x in toes_contacts.values()]
 
         joints_state = self.get_joints_state()
-        joints_position_list = [scale_to_neat_input(joint[0], self.moving_joints_position_limits[name]) for name, joint in joints_state.items()]
+        joints_position_list = [scale_to_neat_input(joint[0], self.moving_joints_position_limits[name]) - self.joint_input_offsets[name]
+                                for name, joint in joints_state.items()]
         joints_velocity_list = [joint[1] / self.max_joint_velocity for joint in joints_state.values()]
 
         observation_vector = joints_position_list + joints_velocity_list + roll_and_pitch_scaled  + toes_contacts_list
