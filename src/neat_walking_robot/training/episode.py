@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -96,7 +97,9 @@ class EpisodeMetrics:
                 f")")
 
 
-def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams, goal_seed: int = 0) -> EpisodeMetrics:
+def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: EpisodeParams, goal_seed: int = 0,
+                recorder: Callable[[], None] | None = None) -> EpisodeMetrics:
+    # recorder (analysis only, 2026-12-17): called after every physics step; None in training
     # PREP EPISODE VARIABLES
     action_number = round(params.episode_time / (params.k * dt))
     client_id = robot.client_id
@@ -152,6 +155,8 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         # step simulation
         for _ in range(params.k):
             p.stepSimulation(physicsClientId=client_id)
+            if recorder is not None:
+                recorder()
 
         new_toes_position = robot.get_toes_world_position()
         for link_name, pos in new_toes_position.items():

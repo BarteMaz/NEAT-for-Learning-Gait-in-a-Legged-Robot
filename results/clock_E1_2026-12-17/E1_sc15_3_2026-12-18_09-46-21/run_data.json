@@ -1,0 +1,14 @@
+{
+  "series": "clock_E1_2026-12-17",
+  "name": "E1_sc15",
+  "generations": 300,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 5911.812140399998,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "8079501668d35608f3c9ddeade14d8cc6875738c",
+    "dirty": true
+  },
+  "restored_from": null
+}

@@ -47,6 +47,8 @@ action indices, so every branch is checked deterministically. Contract (agreed 2
   the observation, clock_observation(clock, n * k * dt) for action n (phase 0 at the first action); the
   rest of the observation is the same as without the clock. Without it the observation keeps 32 values.
   EpisodeParams pickled before the clock field existed load with clock None.
+- (2026-12-17) run_episode(..., recorder=None): a recorder is called with no arguments after every physics
+  step (actions executed * k times, also when the episode ends early) and changes nothing in the metrics.
 """
 
 import dataclasses
@@ -847,3 +849,27 @@ def test_episode_params_pickled_before_the_clock_load_without_it():
     legacy = object.__new__(EpisodeParams)
     legacy.__dict__.update(state)
     assert pickle.loads(pickle.dumps(legacy)).clock is None
+
+
+# --- recorder (2026-12-17) ----------------------------------------------------
+
+def test_recorder_is_called_after_every_physics_step_and_changes_nothing(world):
+    env, robot = world
+    calls = []
+    plain = run_episode(robot, env, make_wave(), DT, EPISODE)
+    recorded = run_episode(robot, env, make_wave(), DT, EPISODE, recorder=lambda: calls.append(1))
+    assert recorded == plain
+    assert len(calls) == round(plain.duration / DT)
+    calls.clear()
+    run_episode(robot, env, stand, DT, EPISODE, recorder=lambda: calls.append(1))  # the whole episode
+    assert len(calls) == N_ACTIONS * EPISODE.k
+
+
+def test_recorder_stops_with_an_early_end(world):
+    """A tilt before action 30 ends the episode after 31 actions: 31 * k recorder calls."""
+    env, robot = world
+    calls = []
+    metrics = run_episode(robot, env, teleports(robot, {30: (shifted(0, 0), (1.2, 0, 0))}), DT, EPISODE,
+                          recorder=lambda: calls.append(1))
+    assert metrics.end_reason == EndReason.FALL
+    assert len(calls) == 31 * EPISODE.k
