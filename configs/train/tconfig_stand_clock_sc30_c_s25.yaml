@@ -1,0 +1,36 @@
+# Standing, second phase (2026-12-19): tconfig_stand_clock_sc30_c.yaml with posture_sigma 0.25 instead of 0.5. Every joint
+# brought back to the rest pose then multiplies the fitness by exp(d^2 / sigma^2), 3-4x more than with 0.5, so the joints
+# still without feedback after the first phase are worth more (kick unchanged: 0.10, no falls of a full joint controller).
+# Restored from the first phase (stand_2026-12-18/stand_null_p01_1_.../neat-checkpoint-200) with U_t18_clock_null.ini.
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true}
+
+episode:
+  episode_time: 10
+  k: 8
+  end_on_body_contact: false
+  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True}
+  clock: {signal: sin_cos, frequency: 3.0}
+  kick: {duration: 0.5, velocity: 0.10}
+
+fitness:
+  function: posture_x_height
+  params: {height_low: 0.13, height_high: 0.25, posture_sigma: 0.25}

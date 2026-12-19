@@ -1,0 +1,35 @@
+# Standing tests (2026-12-18): tconfig_stand_clock_sc30.yaml with centred joint angle inputs (robot override
+# center_joint_positions: 0 = the rest position). Use with U_t18_clock_null*.ini (start from the network that outputs 0).
+# The walking stage restored from it must use the centred inputs too: tconfig_goal_clock_sc30_c.yaml.
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true}
+
+episode:
+  episode_time: 10
+  k: 8
+  end_on_body_contact: false
+  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True}
+  clock: {signal: sin_cos, frequency: 3.0}
+  kick: {duration: 0.5, velocity: 0.10}
+
+fitness:
+  function: posture_x_height
+  params: {height_low: 0.13, height_high: 0.25, posture_sigma: 0.5}

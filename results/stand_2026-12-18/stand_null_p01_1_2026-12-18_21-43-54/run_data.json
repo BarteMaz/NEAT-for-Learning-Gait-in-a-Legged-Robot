@@ -1,0 +1,14 @@
+{
+  "series": "stand_2026-12-18",
+  "name": "stand_null_p01",
+  "generations": 200,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 3261.2496066999993,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "cb698145e7c263d9e11974e1e3261cbb3695f28a",
+    "dirty": false
+  },
+  "restored_from": null
+}
