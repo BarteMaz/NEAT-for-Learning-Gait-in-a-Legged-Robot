@@ -1,0 +1,14 @@
+{
+  "series": "E2_2026-12-19",
+  "name": "E2_ctrl_c",
+  "generations": 300,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 10126.154672199998,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "07e00fb63983e4fd508677df9ac9afa6ca4c2066",
+    "dirty": true
+  },
+  "restored_from": null
+}
