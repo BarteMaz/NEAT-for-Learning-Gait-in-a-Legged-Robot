@@ -63,3 +63,5 @@ foreach ($seed in $seeds) {
     }
 }
 Write-Host "$(Get-Date -Format T)  all runs finished"
+
+# .\scripts\run_queue.ps1 -Only sym_walk_1,sym_walk_2,sym_walk_3,sym_bound_3
