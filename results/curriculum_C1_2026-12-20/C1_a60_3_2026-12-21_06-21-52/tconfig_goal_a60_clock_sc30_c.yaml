@@ -1,0 +1,35 @@
+# Curriculum C1 (2026-12-20), stage 2: tconfig_goal_clock_sc30_c.yaml (clock sin_cos 3.0 Hz, centred joint inputs)
+# with turns of up to 60 deg between goals, new goals every generation, and the height gate raised by 0.03 m
+# (height_low 0.16, height_high 0.28: the full score only near the rest height, which needs work of thighs and calves).
+# Restored from the last checkpoint of the a30 stage with the same seed; use with PD25_t18_clock_mid.ini.
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: false
+  goal: {distance: 5.0, max_turn_angle: 1.047197, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True}
+  clock: {signal: sin_cos, frequency: 3.0}
+
+fitness:
+  function: goal_progress_x_height
+  params: {goal_bonus: 0.05, height_low: 0.16, height_high: 0.28}

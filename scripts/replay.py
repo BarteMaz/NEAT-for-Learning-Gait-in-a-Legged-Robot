@@ -42,7 +42,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # goal task: how many goals of the run's sequence are drawn (a run reaches at most
 # max_speed * episode_time / distance of them, about 10 at 1 m/s, 30 s and 3 m)
-GOAL_MARKERS = 30
+GOAL_MARKERS = 15
 PENDING_COLOR = [1.0, 0.6, 0.0, 0.5]  # orange: not reached yet
 CURRENT_COLOR = [1.0, 0.0, 0.0, 0.9]  # red: the goal the robot chases now
 REACHED_COLOR = [0.0, 0.8, 0.0, 0.5]  # green: reached

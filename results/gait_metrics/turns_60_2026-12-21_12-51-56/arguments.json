@@ -1,0 +1,19 @@
+{
+  "genome": [
+    "E2_2026-12-19/E2_ctrl_c_2_2026-12-19_21-00-39",
+    "curriculum_C1_2026-12-20/C1_a30_1_2026-12-20_12-11-48:291",
+    "curriculum_C1_2026-12-20/C1_a30_2_2026-12-20_20-19-26:287",
+    "curriculum_C1_2026-12-20/C1_a30_3_2026-12-21_03-21-51:282",
+    "curriculum_C1_2026-12-20/C1_a60_1_2026-12-20_16-09-25:282",
+    "curriculum_C1_2026-12-20/C1_a60_2_2026-12-21_00-19-43:250",
+    "curriculum_C1_2026-12-20/C1_a60_3_2026-12-21_06-21-52:289"
+  ],
+  "baseline": [],
+  "baseline_config": "tconfig_goal.yaml",
+  "seed": 1,
+  "paths": 40,
+  "max_turn_angle": 60.0,
+  "terrain_seed": null,
+  "workers": 12,
+  "name": "turns_60"
+}

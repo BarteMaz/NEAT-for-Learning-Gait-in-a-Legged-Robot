@@ -23,7 +23,7 @@ episode:
   episode_time: 30
   k: 8
   end_on_body_contact: false
-  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}
+  goal: {distance: 20.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}
 
 fitness:
   function: goal_progress_x_height

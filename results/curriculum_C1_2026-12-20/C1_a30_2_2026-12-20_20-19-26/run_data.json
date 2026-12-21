@@ -1,0 +1,14 @@
+{
+  "series": "curriculum_C1_2026-12-20",
+  "name": "C1_a30",
+  "generations": 300,
+  "num_workers": 12,
+  "pop_size": 200,
+  "runtime": 14412.8126658,
+  "neat-python_version": "2.0.0",
+  "last_commit_hash": {
+    "commit": "c76e9b940d77238cdcb31038edcaf35722f08935",
+    "dirty": true
+  },
+  "restored_from": "E2_2026-12-19/E2_ctrl_c_2_2026-12-19_21-00-39/neat-checkpoint-300"
+}
