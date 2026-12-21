@@ -45,9 +45,9 @@ from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training.config import TrainingConfig
 from neat_walking_robot.training.episode import EpisodeMetrics, run_episode
+from neat_walking_robot.training.episode_mechanics.goals import generation_goal_seed
 from neat_walking_robot.training.evaluation import make_policy
 from neat_walking_robot.training.fitness import FITNESS, FitnessParams
-from neat_walking_robot.training.goals import generation_goal_seed
 
 CACHE_FILE = "best_metrics.csv"
 

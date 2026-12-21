@@ -33,8 +33,8 @@ from neat_walking_robot.training import (
     make_policy,
     run_episode,
 )
+from neat_walking_robot.training.episode_mechanics.kick import KickParams
 from neat_walking_robot.training.fitness import posture_x_height
-from neat_walking_robot.training.kick import KickParams
 
 REFERENCES = ("zero", "regulator")
 REGULATOR_GAIN = 0.3  # 0.98-0.995 at kick 0.10 (measured 2026-12-18/19)

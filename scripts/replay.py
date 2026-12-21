@@ -12,7 +12,7 @@ from neat_walking_robot.environments import BaseEnvironment, create_environment
 from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import make_policy, run_episode, FITNESS, load_run_config
-from neat_walking_robot.training.goals import GoalParams, GoalTracker
+from neat_walking_robot.training.episode_mechanics.goals import GoalParams, GoalTracker
 from neat_walking_robot.training.config import load_pickle
 from neat_walking_robot.analysis import episode_goal_seed
 from neat_walking_robot.neat_setup import load_neat_config
@@ -60,7 +60,7 @@ class GoalMarkers:
     """
 
     def __init__(self, policy, robot: Robot, env: BaseEnvironment, goal_params: GoalParams, seed: int,
-                 client_id: int, count: int = GOAL_MARKERS):
+                 client_id: int, count: int = GOAL_MARKERS, action_time: float | None = None):
         self.policy = policy
         self.robot = robot
         self.env = env
@@ -68,6 +68,7 @@ class GoalMarkers:
         self.seed = seed
         self.client_id = client_id
         self.count = count
+        self.action_time = action_time  # needed with a hold at the goals (2026-12-21)
         self.arena = (env.params.track_length, env.params.track_width)
         self.tracker: GoalTracker | None = None
         self.markers: list[int] = []
@@ -86,7 +87,7 @@ class GoalMarkers:
         return self.policy(observation)
 
     def draw(self, x: float, y: float, yaw: float) -> None:
-        route = GoalTracker(self.goal_params, self.arena)
+        route = GoalTracker(self.goal_params, self.arena, self.action_time)
         route.reset((x, y), yaw, self.seed)
         while len(route.goals) < self.count:
             route.update(*route.goal)
@@ -104,7 +105,7 @@ class GoalMarkers:
                                physicsClientId=self.client_id)
             previous = [goal_x, goal_y, z]
         self.paint(0, CURRENT_COLOR)
-        self.tracker = GoalTracker(self.goal_params, self.arena)
+        self.tracker = GoalTracker(self.goal_params, self.arena, self.action_time)
         self.tracker.reset((x, y), yaw, self.seed)
 
     def paint(self, index: int, color: list[float]) -> None:
@@ -245,7 +246,7 @@ def main(arguments):
     # goal task: the run's goals drawn on the ground and the reached ones marked live
     if training_config.episode_params.goal is not None:
         realtime_policy = GoalMarkers(realtime_policy, robot, env, training_config.episode_params.goal,
-                                      goal_seed, client)
+                                      goal_seed, client, action_time=training_config.episode_params.k * training_config.simulation_data.dt)
 
     # third person camera behind the robot, F switches following on and off
     realtime_policy = FollowCamera(realtime_policy, robot, client)

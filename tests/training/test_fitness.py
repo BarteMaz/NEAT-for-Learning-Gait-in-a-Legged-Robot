@@ -60,6 +60,7 @@ from neat_walking_robot.training.fitness import (
     fl_toe_path,
     fr_toe_path,
     front_toes_path,
+    goal_hold_x_height,
     goal_progress_x_height,
     posture_x_height,
     radial_velocity_x_height,
@@ -365,7 +366,7 @@ def test_registry_maps_every_fitness_function():
     assert FITNESS[FitnessFunction.VR] is radial_velocity_x_height
     assert FITNESS[FitnessFunction.GP] is goal_progress_x_height
     assert set(FITNESS) == set(FitnessFunction)
-    assert GOAL_FITNESS == {FitnessFunction.GP}
+    assert GOAL_FITNESS == {FitnessFunction.GP, FitnessFunction.GOAL_HOLD}
 
 
 @pytest.mark.parametrize("member", list(FitnessFunction), ids=lambda m: m.name)
@@ -393,7 +394,7 @@ def test_yaml_names_of_the_fitness_functions(value, member):
 
 
 def test_fitness_params_fields_and_height_defaults():
-    assert [f.name for f in dataclasses.fields(FitnessParams)] == ["goal_bonus", "height_low", "height_high", "posture_sigma"]
+    assert [f.name for f in dataclasses.fields(FitnessParams)] == ["goal_bonus", "height_low", "height_high", "posture_sigma", "hold_weight"]
     assert (PARAMS.height_low, PARAMS.height_high) == (LOW, HIGH)
     for removed in ("time_weight", "penalty"):
         with pytest.raises(TypeError):
@@ -521,3 +522,61 @@ def test_posture_is_registered_and_needs_no_goal_task():
     assert FITNESS[FitnessFunction.POSTURE] is posture_x_height
     assert FitnessFunction("posture_x_height") == FitnessFunction.POSTURE
     assert FitnessFunction.POSTURE not in GOAL_FITNESS
+
+
+# --- goal_hold_x_height: walking to the goals and standing at each (2026-12-21) ---------------------
+# Contract: per executed action t, with s_t as in DH: WALKING -> p_t * s_t, HOLD_INSIDE -> hold_weight *
+# exp(-posture_error_list[t] / posture_sigma^2) * s_t, HOLD_OUTSIDE -> 0; summed, divided by the PLANNED actions,
+# plus goal_bonus * goals_reached. FitnessParams.hold_weight: default 1, >= 0. A goal function (needs the goal task).
+
+from neat_walking_robot.training.episode_mechanics.goals import (
+    HOLD_INSIDE,
+    HOLD_OUTSIDE,
+    WALKING,
+)
+
+
+def hold_metrics(phases, errors, progress, heights=None, contacts=None, goals_reached=0, steps=STEPS):
+    m = metrics(0.0, heights=heights or [UPRIGHT] * len(phases), contacts=contacts, progress=progress,
+                goals_reached=goals_reached, steps=steps)
+    return dataclasses.replace(m, hold_phase_list=list(phases), posture_error_list=list(errors))
+
+
+def test_hold_weight_defaults_to_one_and_is_not_negative():
+    assert PARAMS.hold_weight == 1.0
+    FitnessParams(hold_weight=0.0)
+    with pytest.raises(ValueError):
+        FitnessParams(hold_weight=-0.1)
+
+
+def test_without_a_hold_it_is_goal_progress_x_height():
+    params = FitnessParams(goal_bonus=0.1)
+    m = hold_metrics([WALKING] * STEPS, [5.0] * STEPS, [0.4, -0.2] * (STEPS // 2),
+                     heights=[0.19, UPRIGHT] * (STEPS // 2), goals_reached=2)
+    assert goal_hold_x_height(m, params) == pytest.approx(goal_progress_x_height(m, params))
+
+
+def test_holding_inside_scores_the_pose_and_outside_nothing():
+    phases = [WALKING, WALKING, HOLD_INSIDE, HOLD_INSIDE, HOLD_OUTSIDE] + [WALKING] * 5
+    errors = [9.0, 9.0, 0.0, 0.25, 0.0] + [9.0] * 5
+    progress = [0.5, 0.5, 3.0, 3.0, 3.0] + [0.0] * 5  # progress during the hold does not count
+    m = hold_metrics(phases, errors, progress)
+    assert goal_hold_x_height(m, PARAMS) == pytest.approx((0.5 + 0.5 + 1.0 + math.exp(-1.0)) / STEPS)
+
+
+def test_hold_weight_sigma_gate_and_bonus_come_from_the_params():
+    phases = [HOLD_INSIDE] * STEPS
+    m = hold_metrics(phases, [0.25] * STEPS, [0.0] * STEPS, heights=[0.19] + [UPRIGHT] * (STEPS - 1),
+                     contacts=[False, True] + [False] * (STEPS - 2), goals_reached=3)
+    params = FitnessParams(hold_weight=2.0, posture_sigma=1.0, goal_bonus=0.05)
+    assert goal_hold_x_height(m, params) == pytest.approx(2.0 * math.exp(-0.25) * (0.5 + STEPS - 2) / STEPS + 0.15)
+
+
+def test_goal_hold_divides_by_the_planned_actions():
+    m = hold_metrics([HOLD_INSIDE] * 4, [0.0] * 4, [0.0] * 4)
+    assert goal_hold_x_height(m, PARAMS) == pytest.approx(4 / STEPS)
+
+
+def test_goal_hold_rejects_lists_of_different_lengths():
+    with pytest.raises(ValueError):
+        goal_hold_x_height(hold_metrics([WALKING] * 3, [0.0] * 4, [0.0] * 4), PARAMS)

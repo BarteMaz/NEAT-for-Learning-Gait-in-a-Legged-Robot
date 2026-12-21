@@ -17,7 +17,7 @@ from enum import Enum
 
 import numpy as np
 
-from neat_walking_robot.training.clock import ClockParams
+from neat_walking_robot.training.episode_mechanics.clock import ClockParams
 
 LEGS = ("FR", "FL", "RR", "RL")  # order of the legs in the actions of Robot (3 joints each: hip, upper, lower)
 LEFT_LEGS = ("FL", "RL")

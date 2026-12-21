@@ -29,7 +29,7 @@ from neat_walking_robot.environments import BaseEnvironmentData, FlatEnvironment
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import SimulationData, prepare_simulation
 from neat_walking_robot.training.episode import EpisodeParams, run_episode
-from neat_walking_robot.training.goals import GoalParams
+from neat_walking_robot.training.episode_mechanics.goals import GoalParams
 
 REPLAY_PATH = Path(__file__).resolve().parents[2] / "scripts" / "replay.py"
 

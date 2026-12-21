@@ -1,0 +1,37 @@
+# Goal and hold H1 (2026-12-21): tconfig_goal_a60_clock_sc30_c.yaml (curriculum C1, stage 2) with a hold at every goal:
+# after reaching it the robot gets no direction for 2 s and should stand within 0.5 m of it in the rest pose; then the
+# next goal appears. Fitness goal_hold_x_height: goal progress while walking, hold_weight * exp(-|q - q_rest|^2 /
+# posture_sigma^2) while holding inside hold_radius, both with the height gate. posture_sigma 2.5 rad is broad on
+# purpose: the walkers of C1 hold with |q - q_rest|^2 ~ 10 rad^2, where 0.5 rad would score 0 and give no gradient.
+# Restored from curriculum_C1_2026-12-20/C1_a60_3 (neat-checkpoint-290); use with PD25_t18_clock_mid.ini.
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: false
+  goal: {distance: 5.0, max_turn_angle: 1.047197, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: True, hold_time: 2.0, hold_radius: 0.5}
+  clock: {signal: sin_cos, frequency: 3.0}
+
+fitness:
+  function: goal_hold_x_height
+  params: {goal_bonus: 0.05, height_low: 0.16, height_high: 0.28, posture_sigma: 2.5, hold_weight: 1.0}

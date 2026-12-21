@@ -11,7 +11,7 @@ The episode-level behaviour (the policy is not called during the kick) is tested
 import numpy as np
 import pytest
 
-from neat_walking_robot.training.kick import KickParams, kick_actions
+from neat_walking_robot.training.episode_mechanics.kick import KickParams, kick_actions
 
 ACTION_TIME = 8 / 480  # k = 8 at 480 Hz, as in the training files
 KICK = KickParams(duration=0.5, velocity=0.15)

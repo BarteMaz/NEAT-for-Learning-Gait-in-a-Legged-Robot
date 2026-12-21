@@ -14,8 +14,8 @@ import numpy as np
 import pytest
 
 from neat_walking_robot.robot import A1_ROBOT_SPEC
-from neat_walking_robot.training.clock import ClockParams, ClockSignal
-from neat_walking_robot.training.symmetry import (
+from neat_walking_robot.training.episode_mechanics.clock import ClockParams, ClockSignal
+from neat_walking_robot.training.episode_mechanics.symmetry import (
     LEGS,
     PHASES,
     SymmetryExpander,

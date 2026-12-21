@@ -19,7 +19,10 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from neat_walking_robot.training.goals import (
+from neat_walking_robot.training.episode_mechanics.goals import (
+    HOLD_INSIDE,
+    HOLD_OUTSIDE,
+    WALKING,
     GoalParams,
     GoalTracker,
     NoGoal,
@@ -141,3 +144,88 @@ def test_no_goal_task():
     assert np.array_equal(t.observation(1.0, 2.0, 0.5), [0.0, 0.0])
     assert t.update(1.0, 0.0) == (0.0, False)
     assert (t.goals_reached, t.goals) == (0, [])
+
+
+# --- hold at every goal (2026-12-21) -------------------------------------------------------------------
+# Contract: GoalParams.hold_time >= 0 [s] (0 = no hold, as before), hold_radius > 0 [m]. With a hold the tracker
+# needs the action time; hold_actions = round(hold_time / action_time) (at least 1). After a goal is reached it stays
+# the current goal for hold_actions more updates: holding, observation [0, 0], update -> (0, False); after the last
+# of them the next goal is placed from the reached goal (the same goals as without a hold). phase(holding, x, y)
+# of an action: WALKING when it was not taken while holding, else HOLD_INSIDE / HOLD_OUTSIDE of hold_radius
+# around the held goal. NoGoal never holds.
+
+ACTION = 1 / 60
+HOLD = 0.25  # s: 15 actions
+
+
+def holding_tracker(**kw):
+    t = GoalTracker(GoalParams(distance=3.0, max_turn_angle=0.5, hold_time=HOLD, **kw), BIG, ACTION)
+    t.reset((0.0, 0.0), 0.0, 1)
+    return t
+
+
+def test_invalid_hold_params_are_rejected():
+    for kwargs in [{"hold_time": -0.1}, {"hold_radius": 0.0}]:
+        with pytest.raises(ValueError):
+            GoalParams(distance=3.0, max_turn_angle=0.0, **kwargs)
+    assert GoalParams(distance=3.0, max_turn_angle=0.0).hold_time == 0.0
+
+
+def test_a_hold_needs_the_action_time():
+    with pytest.raises(ValueError, match="action time"):
+        GoalTracker(GoalParams(distance=3.0, max_turn_angle=0.0, hold_time=2.0), BIG)
+    assert GoalTracker(GoalParams(distance=3.0, max_turn_angle=0.0, hold_time=2.0), BIG, ACTION).hold_actions == 120
+    assert GoalTracker(GoalParams(distance=3.0, max_turn_angle=0.0), BIG).hold_actions == 0
+
+
+def test_reached_goal_is_held_for_hold_actions_then_the_next_goal_appears():
+    t = holding_tracker()
+    first = t.goal
+    assert t.update(*first) == (pytest.approx(3.0), True)
+    for _ in range(14):
+        assert t.holding and t.goal == first and t.update(*first) == (0.0, False)
+        assert np.array_equal(t.observation(first[0] + 1.0, first[1], 0.0), [0.0, 0.0])
+    near = (first[0] + 0.2, first[1] + 0.1)  # the base after the last action of the hold, not on the goal
+    assert t.update(*near) == (0.0, False)  # the 15th action of the hold places the next goal
+    assert not t.holding and len(t.goals) == 2
+    assert np.linalg.norm(t.observation(*first, 0.0)) == pytest.approx(1.0)
+    progress, reached = t.update(*near)
+    assert (progress, reached) == (pytest.approx(0.0, abs=1e-12), False)  # from the distance to the new goal
+
+
+def test_goals_are_the_same_with_and_without_a_hold():
+    plain, held = tracker(turn=0.5), holding_tracker()
+    for _ in range(5):
+        plain.update(*plain.goal)
+        goal = held.goal
+        while held.goal == goal:
+            held.update(*goal)
+    assert np.allclose(held.goals, plain.goals)
+    assert held.goals_reached == plain.goals_reached == 5
+
+
+def test_phase_of_an_action_inside_or_outside_the_hold_radius():
+    t = holding_tracker(hold_radius=0.5)
+    goal = t.goal
+    assert t.phase(False, *goal) == WALKING
+    t.update(*goal)
+    t.update(goal[0] + 0.4, goal[1])
+    assert t.phase(True, goal[0] + 0.4, goal[1]) == HOLD_INSIDE
+    assert t.phase(True, goal[0] + 0.6, goal[1]) == HOLD_OUTSIDE
+    for _ in range(14):
+        t.update(*goal)
+    assert not t.holding  # the last action of the hold is still judged against the held goal, not the new one
+    assert t.phase(True, *goal) == HOLD_INSIDE
+
+
+def test_reset_ends_a_hold():
+    t = holding_tracker()
+    t.update(*t.goal)
+    assert t.holding
+    t.reset((0.0, 0.0), 0.0, 1)
+    assert not t.holding and len(t.goals) == 1
+
+
+def test_no_goal_never_holds():
+    assert NoGoal().holding is False
+    assert NoGoal().phase(True, 0.0, 0.0) == WALKING

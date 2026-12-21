@@ -7,10 +7,19 @@ import pybullet as p
 
 from neat_walking_robot.environments import BaseEnvironment
 from neat_walking_robot.robot import Robot
-from neat_walking_robot.training.clock import ClockParams, clock_observation
-from neat_walking_robot.training.goals import GoalParams, create_goal_tracker
-from neat_walking_robot.training.kick import KickParams, kick_actions
-from neat_walking_robot.training.symmetry import SymmetryExpander, SymmetryParams
+from neat_walking_robot.training.episode_mechanics.clock import (
+    ClockParams,
+    clock_observation,
+)
+from neat_walking_robot.training.episode_mechanics.goals import (
+    GoalParams,
+    create_goal_tracker,
+)
+from neat_walking_robot.training.episode_mechanics.kick import KickParams, kick_actions
+from neat_walking_robot.training.episode_mechanics.symmetry import (
+    SymmetryExpander,
+    SymmetryParams,
+)
 
 
 class EndReason(Enum):
@@ -57,6 +66,9 @@ class EpisodeMetrics:
     # number of actions taken by the kick at the start (the policy's actions come after them)
     posture_error_list: list[float] = field(default_factory=list)
     kick_actions: int = 0
+    # (2026-12-21) phase of every executed action with a hold at the goals: WALKING, HOLD_INSIDE or HOLD_OUTSIDE
+    # (episode_mechanics/goals.py); all WALKING without a hold
+    hold_phase_list: list[int] = field(default_factory=list)
 
     def __str__(self) -> str:
         if len(self.body_contact_detection_list) > 0:
@@ -126,9 +138,10 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     toes_links_id = robot.toes_links_id.values()
 
     # GOAL SETTINGS
-    goal_tracker = create_goal_tracker(params.goal, (env.params.track_length, env.params.track_width))
+    goal_tracker = create_goal_tracker(params.goal, (env.params.track_length, env.params.track_width), params.k * dt)
     goal_tracker.reset((start_x, start_y), start_yaw, goal_seed)
     goal_progress_list = []
+    hold_phase_list = []
 
     # KICK AND SYMMETRY
     kick = kick_actions(params.kick, params.k * dt, len(robot.moving_joints), goal_seed)
@@ -161,6 +174,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     samples = 0
 
     for n in range(action_number):
+        holding = goal_tracker.holding  # the action is taken during a hold at a reached goal
         observation = np.concatenate([robot.get_observation(), goal_tracker.observation(current_x, current_y, yaw),
                                       clock_observation(params.clock, n * params.k * dt)])
         if n < len(kick):
@@ -189,6 +203,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         # progress towards current goal
         progress, _ = goal_tracker.update(current_x, current_y)
         goal_progress_list.append(progress / (params.k * dt))
+        hold_phase_list.append(goal_tracker.phase(holding, current_x, current_y))
 
         # calculate distance from starting point
         current_distance = np.sqrt((current_x - start_x) ** 2 + (current_y - start_y) ** 2)
@@ -282,6 +297,7 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
         goals=goal_tracker.goals,
         posture_error_list=posture_error_list,
         kick_actions=len(kick),
+        hold_phase_list=hold_phase_list,
     )
 
     return measurements

@@ -31,7 +31,10 @@ import yaml
 from neat_walking_robot.analysis import replay, validation
 from neat_walking_robot.analysis.runs import find_runs, load_run
 from neat_walking_robot.training import evaluation
-from neat_walking_robot.training.goals import GoalParams, generation_goal_seed
+from neat_walking_robot.training.episode_mechanics.goals import (
+    GoalParams,
+    generation_goal_seed,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATIONS = 3

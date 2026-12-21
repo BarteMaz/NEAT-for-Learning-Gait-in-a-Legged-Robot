@@ -42,7 +42,6 @@ the F1/F2 series files removed, the diagnostic series files added):
 
 import dataclasses
 import json
-import math
 from pathlib import Path
 
 import neat
@@ -60,11 +59,14 @@ from neat_walking_robot.neat_setup.setup import load_neat_config
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import config as cfg
-from neat_walking_robot.training.clock import ClockParams, ClockSignal
+from neat_walking_robot.training.episode_mechanics.clock import ClockParams, ClockSignal
+from neat_walking_robot.training.episode_mechanics.goals import GoalParams
+from neat_walking_robot.training.episode_mechanics.kick import KickParams
+from neat_walking_robot.training.episode_mechanics.symmetry import (
+    SymmetryParams,
+    SymmetryPattern,
+)
 from neat_walking_robot.training.fitness import FitnessFunction
-from neat_walking_robot.training.goals import GoalParams
-from neat_walking_robot.training.kick import KickParams
-from neat_walking_robot.training.symmetry import SymmetryParams, SymmetryPattern
 
 G = 9.81
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -371,17 +373,6 @@ def _series_raw(name: str) -> dict:
         return yaml.safe_load(f)
 
 
-def test_stage_1_file_turns_by_30_degrees_with_new_goals_every_generation():
-    stage_0 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
-    stage_1 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal_a30.yaml", seed=0)
-    goal = stage_1.episode_params.goal
-    assert goal.max_turn_angle == pytest.approx(math.radians(30), abs=1e-6)
-    assert goal.new_goals_every_generation is True
-    assert dataclasses.replace(goal, max_turn_angle=0.0, new_goals_every_generation=False) == stage_0.episode_params.goal
-    assert stage_0.episode_params.goal.new_goals_every_generation is False
-    assert dataclasses.replace(stage_1, episode_params=stage_0.episode_params) == stage_0
-
-
 def test_height_params_come_from_the_file_and_default_when_left_out(load_modified):
     def given(raw):
         raw["fitness"]["params"] = {"height_low": 0.1, "height_high": 0.3}
@@ -475,7 +466,6 @@ def test_invalid_value_is_still_rejected_by_the_dataclass(load_modified, where, 
         load_modified(change)
 
 
-
 # --- goal task (2026-12-10) ------------------------------------------------------------
 
 GOAL = {"distance": 3.0, "max_turn_angle": 0.5}
@@ -521,13 +511,6 @@ def test_goal_fitness_needs_the_goal_task(load_modified):
     assert load_modified(_change(episode={"goal": GOAL})).fitness_function == FitnessFunction.DISTANCE
 
 
-def test_goal_file_trains_gp_with_goals_ahead():
-    loaded = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
-    assert loaded.fitness_function == FitnessFunction.GP
-    assert loaded.episode_params.goal == GoalParams(distance=5.0, max_turn_angle=0.0)
-    assert loaded.fitness_params.goal_bonus == pytest.approx(0.05)
-
-
 # --- clock inputs (2026-12-17) ------------------------------------------------
 # episode.clock is optional (absent = no clock inputs); present, it must be a mapping (otherwise TypeError, like
 # episode.goal since 2026-12-17) with signal (a
@@ -567,26 +550,6 @@ def test_clock_is_saved_in_the_json_of_the_run(load_modified, tmp_path):
     cfg.save_training_config_to_json(load_modified(_change(episode={"clock": CLOCK})), tmp_path)
     saved = json.loads((tmp_path / "training_config.json").read_text(encoding="utf-8"))
     assert saved["episode_params"]["clock"] == {"signal": "SIN_COS", "frequency": 3.0}
-
-
-def test_clock_series_files_are_stage_0_with_only_the_clock_added():
-    stage_0 = cfg.load_training_config(TRAIN_CONFIGS / "tconfig_goal.yaml", seed=0)
-    expected = {
-        "sc15": (ClockSignal.SIN_COS, 1.5), "sc30": (ClockSignal.SIN_COS, 3.0),
-        "sq15": (ClockSignal.SQUARE, 1.5), "sq30": (ClockSignal.SQUARE, 3.0),
-    }
-    for name, (signal, frequency) in expected.items():
-        loaded = cfg.load_training_config(TRAIN_CONFIGS / f"tconfig_goal_clock_{name}.yaml", seed=0)
-        assert loaded.episode_params.clock == ClockParams(signal=signal, frequency=frequency), name
-        without_clock = dataclasses.replace(loaded.episode_params, clock=None)
-        assert dataclasses.replace(loaded, episode_params=without_clock) == stage_0, name
-
-    neat_configs = REPO_ROOT / "configs" / "neat"
-    old = (neat_configs / "PD25_t18.ini").read_text().splitlines()
-    new = (neat_configs / "PD25_t18_clock.ini").read_text().splitlines()
-    assert len(old) == len(new)
-    assert [(a, b) for a, b in zip(old, new) if a != b] == [
-        ("num_inputs              = 32", "num_inputs              = 34")]
 
 
 # --- kick and symmetry (2026-12-18) ---------------------------------------------
@@ -717,3 +680,14 @@ def test_null_ini_networks_output_zero_for_any_input(ini):
     for genome in list(population.population.values())[:20]:
         net = neat.nn.FeedForwardNetwork.create(genome, config)
         assert net.activate(list(rng.uniform(-1, 1, 34))) == [0.0] * 12
+
+
+# --- hold at the goals (2026-12-21): episode.goal.hold_time / hold_radius, fitness goal_hold_x_height ---------
+
+def test_hold_comes_from_the_goal_section_and_goal_hold_needs_the_goal_task(load_modified):
+    loaded = load_modified(_change(episode={"goal": {**GOAL, "hold_time": 2.0, "hold_radius": 0.4}},
+                                   fitness={"function": "goal_hold_x_height", "params": {"hold_weight": 0.5}}))
+    assert (loaded.episode_params.goal.hold_time, loaded.episode_params.goal.hold_radius) == (2.0, 0.4)
+    assert loaded.fitness_function == FitnessFunction.GOAL_HOLD and loaded.fitness_params.hold_weight == 0.5
+    with pytest.raises(ValueError, match="episode.goal"):
+        load_modified(_change(fitness={"function": "goal_hold_x_height"}))

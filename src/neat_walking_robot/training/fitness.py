@@ -4,6 +4,7 @@ from enum import Enum
 import numpy as np
 
 from neat_walking_robot.training.episode import EpisodeMetrics
+from neat_walking_robot.training.episode_mechanics.goals import HOLD_INSIDE, WALKING
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -12,6 +13,7 @@ class FitnessParams:
     height_low: float= 0.13
     height_high: float= 0.25
     posture_sigma: float = 0.5  # [rad] width of the pose kernel of posture_x_height (2026-12-18)
+    hold_weight: float = 1.0  # weight of the standing score during a hold in goal_hold_x_height (2026-12-21)
     def __post_init__(self):
         if self.goal_bonus < 0 or self.goal_bonus > 1:
             raise ValueError("Goal bonus must be between 0 and 1")
@@ -19,6 +21,8 @@ class FitnessParams:
             raise ValueError("Height parameters must satisfy 0 <= height_low < height_high")
         if self.posture_sigma <= 0:
             raise ValueError("posture_sigma must be greater than 0")
+        if self.hold_weight < 0:
+            raise ValueError("hold_weight must be >= 0")
 
 def distance(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
     return metrics.max_distance
@@ -95,6 +99,24 @@ def posture_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> 
                            fitness_params)
     return score / (metrics.number_of_steps - start)
 
+def goal_hold_x_height(metrics: EpisodeMetrics, fitness_params: FitnessParams) -> float:
+    """Walking to the goals and standing at each of them (2026-12-21): per action, the goal progress while walking,
+    hold_weight * exp(-|q - q_rest|^2 / sigma^2) while holding inside hold_radius of the reached goal, 0 while holding
+    outside it; each times the height gate, averaged over the planned actions, plus goal_bonus per reached goal.
+    Without a hold every action is walking and this is goal_progress_x_height."""
+    sigma2 = fitness_params.posture_sigma ** 2
+    per_action = []
+    for phase, progress, error in zip(metrics.hold_phase_list, metrics.goal_progress_list, metrics.posture_error_list,
+                                      strict=True):
+        if phase == WALKING:
+            per_action.append(progress)
+        elif phase == HOLD_INSIDE:
+            per_action.append(fitness_params.hold_weight * float(np.exp(-error / sigma2)))
+        else:
+            per_action.append(0.0)
+    score = _posture_score(per_action, metrics.body_height_list, metrics.body_contact_detection_list, fitness_params)
+    return score / metrics.number_of_steps + fitness_params.goal_bonus * metrics.goals_reached
+
 def _posture_score(metric: list[float], height: list[float], contact: list[bool], params: FitnessParams):
     score = 0.0
     low = params.height_low
@@ -117,6 +139,7 @@ class FitnessFunction(Enum):
     VR = "radial_velocity_x_height"
     GP = "goal_progress_x_height"
     POSTURE = "posture_x_height"
+    GOAL_HOLD = "goal_hold_x_height"
 
 
 FITNESS = {
@@ -133,8 +156,9 @@ FITNESS = {
     FitnessFunction.VR: radial_velocity_x_height,
     FitnessFunction.GP: goal_progress_x_height,
     FitnessFunction.POSTURE: posture_x_height,
+    FitnessFunction.GOAL_HOLD: goal_hold_x_height,
 }
 
 # fitness functions that need the goal task (episode.goal in the training config)
-GOAL_FITNESS = {FitnessFunction.GP}
+GOAL_FITNESS = {FitnessFunction.GP, FitnessFunction.GOAL_HOLD}
 

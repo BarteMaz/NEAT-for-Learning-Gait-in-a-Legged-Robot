@@ -35,8 +35,8 @@ from neat_walking_robot.robot import A1_ROBOT_SPEC
 from neat_walking_robot.simulation import SimulationData
 from neat_walking_robot.training import evaluation
 from neat_walking_robot.training.episode import EpisodeParams
+from neat_walking_robot.training.episode_mechanics.goals import GOAL_OBSERVATION_SIZE
 from neat_walking_robot.training.fitness import FitnessFunction, FitnessParams
-from neat_walking_robot.training.goals import GOAL_OBSERVATION_SIZE
 
 NEAT_CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "neat"
 CONFIG_PATH = NEAT_CONFIGS / "a1.ini"

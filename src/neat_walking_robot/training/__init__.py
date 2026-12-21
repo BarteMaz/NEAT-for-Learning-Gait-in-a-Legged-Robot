@@ -1,9 +1,3 @@
-from neat_walking_robot.training.clock import (
-    CLOCK_OBSERVATION_SIZE,
-    ClockParams,
-    ClockSignal,
-    clock_observation,
-)
 from neat_walking_robot.training.config import (
     TrainingConfig,
     load_run_config,
@@ -18,6 +12,25 @@ from neat_walking_robot.training.episode import (
     EpisodeParams,
     run_episode,
 )
+from neat_walking_robot.training.episode_mechanics.clock import (
+    CLOCK_OBSERVATION_SIZE,
+    ClockParams,
+    ClockSignal,
+    clock_observation,
+)
+from neat_walking_robot.training.episode_mechanics.goals import (
+    GoalParams,
+    GoalTracker,
+    NoGoal,
+    create_goal_tracker,
+    generation_goal_seed,
+)
+from neat_walking_robot.training.episode_mechanics.kick import KickParams, kick_actions
+from neat_walking_robot.training.episode_mechanics.symmetry import (
+    SymmetryExpander,
+    SymmetryParams,
+    SymmetryPattern,
+)
 from neat_walking_robot.training.evaluation import (
     eval_genome,
     eval_genomes,
@@ -25,19 +38,6 @@ from neat_walking_robot.training.evaluation import (
     make_policy,
 )
 from neat_walking_robot.training.fitness import FITNESS, FitnessFunction, FitnessParams
-from neat_walking_robot.training.goals import (
-    GoalParams,
-    GoalTracker,
-    NoGoal,
-    create_goal_tracker,
-    generation_goal_seed,
-)
-from neat_walking_robot.training.kick import KickParams, kick_actions
-from neat_walking_robot.training.symmetry import (
-    SymmetryExpander,
-    SymmetryParams,
-    SymmetryPattern,
-)
 
 __all__ = [
     "CLOCK_OBSERVATION_SIZE",
@@ -72,3 +72,12 @@ __all__ = [
     "save_training_config_to_pickle",
     "to_json",
 ]
+
+
+# runs pickled before 2026-12-21 (training_config.pkl) refer to the old module paths of the episode mechanics
+import sys as _sys
+
+from neat_walking_robot.training import episode_mechanics as _mechanics
+
+for _name in ("clock", "goals", "kick", "symmetry"):
+    _sys.modules.setdefault(f"{__name__}.{_name}", getattr(_mechanics, _name))

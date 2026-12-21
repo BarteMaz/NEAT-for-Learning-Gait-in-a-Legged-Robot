@@ -14,19 +14,19 @@ from neat_walking_robot.environments import (
 )
 from neat_walking_robot.robot import A1_ROBOT_SPEC, RobotSpec
 from neat_walking_robot.simulation import SimulationData
-from neat_walking_robot.training.clock import ClockParams, ClockSignal
 from neat_walking_robot.training.episode import EpisodeParams
+from neat_walking_robot.training.episode_mechanics.clock import ClockParams, ClockSignal
+from neat_walking_robot.training.episode_mechanics.goals import GoalParams, GoalTracker
+from neat_walking_robot.training.episode_mechanics.kick import KickParams
+from neat_walking_robot.training.episode_mechanics.symmetry import (
+    SymmetryExpander,
+    SymmetryParams,
+    SymmetryPattern,
+)
 from neat_walking_robot.training.fitness import (
     GOAL_FITNESS,
     FitnessFunction,
     FitnessParams,
-)
-from neat_walking_robot.training.goals import GoalParams, GoalTracker
-from neat_walking_robot.training.kick import KickParams
-from neat_walking_robot.training.symmetry import (
-    SymmetryExpander,
-    SymmetryParams,
-    SymmetryPattern,
 )
 
 
@@ -94,7 +94,7 @@ def _load_environment(section: dict) -> tuple[EnvironmentType, BaseEnvironmentDa
     env_data = data_type(**{key: value for key, value in env.items() if key in own_fields})
     return env_type, env_data
 
-def _load_goal(episode: dict, env_data: BaseEnvironmentData) -> GoalParams | None:
+def _load_goal(episode: dict, env_data: BaseEnvironmentData, action_time: float) -> GoalParams | None:
     """Goal task from 'episode.goal'; None when the key is absent (task switched off).
 
     The section must be a mapping with the fields of GoalParams (a typo or a missing required field
@@ -110,7 +110,7 @@ def _load_goal(episode: dict, env_data: BaseEnvironmentData) -> GoalParams | Non
     _check_keys("episode.goal", section, {f.name for f in fields(GoalParams)})
     _check_required("episode.goal", section, _required_fields(GoalParams))
     goal_params = GoalParams(**section)
-    tracker = GoalTracker(goal_params, (env_data.track_length, env_data.track_width))
+    tracker = GoalTracker(goal_params, (env_data.track_length, env_data.track_width), action_time)
     tracker.reset(env_data.start_pos, 0.0, seed=0)
     return goal_params
 
@@ -189,7 +189,7 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
         raise ValueError(f"'episode.end_on_body_contact' must be true or false, got {episode['end_on_body_contact']!r}")
 
     # optional goal task: absent = switched off; checked against the arena before the run starts
-    goal_params = _load_goal(episode, env_data)
+    goal_params = _load_goal(episode, env_data, episode["k"] * simulation_data.dt)
     # optional clock inputs: absent = switched off
     clock_params = _load_clock(episode)
     # optional kick at the start and symmetry of the controller (2026-12-18): absent = switched off

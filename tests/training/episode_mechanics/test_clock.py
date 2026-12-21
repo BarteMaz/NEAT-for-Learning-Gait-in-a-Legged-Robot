@@ -16,7 +16,7 @@ import math
 import numpy as np
 import pytest
 
-from neat_walking_robot.training.clock import (
+from neat_walking_robot.training.episode_mechanics.clock import (
     CLOCK_OBSERVATION_SIZE,
     ClockParams,
     ClockSignal,

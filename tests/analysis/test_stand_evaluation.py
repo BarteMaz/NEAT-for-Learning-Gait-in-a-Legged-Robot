@@ -34,7 +34,7 @@ from neat_walking_robot.neat_setup.setup import load_neat_config
 from neat_walking_robot.robot import Robot
 from neat_walking_robot.simulation import prepare_simulation
 from neat_walking_robot.training import load_training_config, run_episode
-from neat_walking_robot.training.kick import KickParams
+from neat_walking_robot.training.episode_mechanics.kick import KickParams
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STAND = load_training_config(REPO_ROOT / "configs" / "train" / "tconfig_stand_clock_sc30_c.yaml", seed=1)

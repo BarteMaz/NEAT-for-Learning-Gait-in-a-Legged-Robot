@@ -62,16 +62,16 @@ import pytest
 from neat_walking_robot.environments import BaseEnvironmentData, FlatEnvironment
 from neat_walking_robot.robot import A1_ROBOT_SPEC, Robot
 from neat_walking_robot.simulation import SimulationData, prepare_simulation
-from neat_walking_robot.training.clock import (
+from neat_walking_robot.training.episode import EndReason, EpisodeParams, run_episode
+from neat_walking_robot.training.episode_mechanics.clock import (
     CLOCK_OBSERVATION_SIZE,
     ClockParams,
     ClockSignal,
     clock_observation,
 )
-from neat_walking_robot.training.episode import EndReason, EpisodeParams, run_episode
-from neat_walking_robot.training.goals import GoalParams
-from neat_walking_robot.training.kick import KickParams, kick_actions
-from neat_walking_robot.training.symmetry import (
+from neat_walking_robot.training.episode_mechanics.goals import GoalParams
+from neat_walking_robot.training.episode_mechanics.kick import KickParams, kick_actions
+from neat_walking_robot.training.episode_mechanics.symmetry import (
     SymmetryExpander,
     SymmetryParams,
     SymmetryPattern,
@@ -1015,3 +1015,46 @@ def test_episode_params_pickled_before_the_kick_load_without_it():
     legacy.__dict__.update(state)
     loaded = pickle.loads(pickle.dumps(legacy))
     assert loaded.kick is None and loaded.symmetry is None
+
+
+# --- hold at every goal (2026-12-21) -------------------------------------------------------------------
+# Contract: run_episode gives the tracker k * dt as the action time; hold_phase_list has one entry per executed
+# action: goal_tracker.phase(holding before the action, base after it). During a hold the goal values of the
+# observation are [0, 0] and the progress is 0. Without a hold every entry is WALKING.
+
+from neat_walking_robot.training.episode_mechanics.goals import (
+    HOLD_INSIDE,
+    HOLD_OUTSIDE,
+    WALKING,
+)
+
+HOLD_EPISODE = dataclasses.replace(EPISODE, goal=dataclasses.replace(GOAL, hold_time=0.25, hold_radius=0.5))  # 15
+
+
+def test_without_a_hold_every_action_is_walking(goal_world):
+    env, robot = goal_world
+    start = np.array(robot.start_base_position[:2])
+    m = run_episode(robot, env, teleports(robot, {30: (at(*(start + [1.0, 0.0])), LEVEL)}), DT, GOAL_EPISODE)
+    assert m.hold_phase_list == [WALKING] * N_ACTIONS
+
+
+def test_reached_goal_is_held_without_direction_then_the_next_goal_appears(goal_world):
+    env, robot = goal_world
+    start = np.array(robot.start_base_position[:2])
+    observations = []
+    m = run_episode(robot, env, recording(teleports(robot, {30: (at(*(start + [1.0, 0.0])), LEVEL)}), observations),
+                    DT, HOLD_EPISODE)
+    assert m.hold_phase_list == [WALKING] * 31 + [HOLD_INSIDE] * 15 + [WALKING] * (N_ACTIONS - 46)
+    assert all(np.array_equal(obs[30:32], [0.0, 0.0]) for obs in observations[31:46])
+    assert observations[46][30:32] == pytest.approx([1.0, 0.0], abs=0.02)
+    assert m.goal_progress_list[31:46] == [0.0] * 15
+    assert m.goals_reached == 1 and len(m.goals) == 2
+    assert m.goals[1] == pytest.approx(tuple(start + [2.0, 0.0]), abs=0.01)
+
+
+def test_leaving_the_hold_radius_scores_as_outside(goal_world):
+    env, robot = goal_world
+    start = np.array(robot.start_base_position[:2])
+    moves = {30: (at(*(start + [1.0, 0.0])), LEVEL), 40: (at(*(start + [0.2, 0.0])), LEVEL)}
+    m = run_episode(robot, env, teleports(robot, moves), DT, HOLD_EPISODE)
+    assert m.hold_phase_list[31:46] == [HOLD_INSIDE] * 9 + [HOLD_OUTSIDE] * 6
