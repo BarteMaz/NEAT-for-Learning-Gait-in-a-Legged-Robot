@@ -1,0 +1,48 @@
+# Example of the goals: a route with turns and a stop at every goal.
+# After reaching a goal the robot gets no direction for hold_time and should stand near it in the rest pose; then the
+# next goal appears. The network drives all 12 joints.
+#
+#   --train_config goals.yaml --neat_config full_body.ini
+#
+# A curriculum is a sequence of runs with a growing max_turn_angle, each started with --restore from the last
+# checkpoint of the previous one (the same .ini file, so the same inputs and outputs).
+
+simulation:
+  physics_frequency: 480          # [Hz] physics steps per second
+  gravity: [0.0, 0.0, -9.81]      # [m/s^2]
+  num_solver_iterations: 50       # contact solver of Bullet
+
+environment:
+  type: flat_environment
+  track_length: 200               # [m] arena along x
+  track_width: 200                # [m] arena along y
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0                   # multiplied by the friction of the robot's links
+  lowest_ground_point: -0.2       # [m] the walls reach down to it
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5               # [m] free space around start_pos
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true, control_mode: position_offset, action_amplitude: 0.6, position_gain: 0.05}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: true
+  low_trunk: {fraction: 0.8, time: 0.5}
+  goal:
+    distance: 5.0                 # [m] between consecutive goals
+    max_turn_angle: 0.523599      # [rad] = 30 deg, largest turn between two segments of the route
+    reach_radius: 0.3             # [m] a goal counts as reached this close to it
+    wall_margin: 1.0              # [m]
+    new_goals_every_generation: true   # new route in every generation, the same for all its genomes
+    hold_time: 2.0                # [s] stop at every goal; 0.0 = the next goal at once
+    hold_radius: 0.5              # [m] standing farther from the goal scores 0
+  clock: {signal: sin_cos, frequency: 3.0}
+
+fitness:
+  function: goal_hold_x_height    # progress while walking, closeness to the rest pose during a stop
+  params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25, posture_sigma: 2.5, hold_weight: 1.0}

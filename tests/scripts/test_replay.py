@@ -168,6 +168,44 @@ def test_follow_camera_follows_and_f_switches_it(goal_world, client, monkeypatch
     assert len(views) == 2 and camera.following
 
 
+def test_side_camera_stands_on_the_right_of_the_trunk():
+    replay = load_replay_module()
+    for heading, right in [(0.0, (0.0, -1.0)), (math.pi / 2, (1.0, 0.0))]:
+        distance, yaw, pitch, target = replay.side_view((2.0, 3.0, 0.3), heading)
+        view = np.array(p.computeViewMatrixFromYawPitchRoll(target, distance, yaw, pitch, 0, 2)).reshape(4, 4, order="F")
+        eye = -np.linalg.inv(view[:3, :3]) @ view[:3, 3]
+        assert (eye[:2] - [2.0, 3.0]) / np.linalg.norm(eye[:2] - [2.0, 3.0]) == pytest.approx(right, abs=1e-6)
+        assert eye[2] > 0.3
+
+
+def test_keys_choose_the_view_of_the_follow_camera(goal_world, client, monkeypatch):
+    replay = load_replay_module()
+    _, robot = goal_world
+    yaws, keys = [], [{}, {ord("2"): p.KEY_WAS_TRIGGERED}, {}, {ord("1"): p.KEY_WAS_TRIGGERED}]
+    monkeypatch.setattr(replay.p, "resetDebugVisualizerCamera", lambda distance, yaw, *args, **kw: yaws.append(yaw))
+    monkeypatch.setattr(replay.p, "getKeyboardEvents", lambda **kw: keys.pop(0))
+    camera = replay.FollowCamera(lambda obs: None, robot, client)
+    for _ in range(4):
+        camera(None)
+    assert yaws == pytest.approx([-90.0, 0.0, 0.0, -90.0], abs=1.0)
+
+
+def test_recorder_writes_one_frame_of_every_view_per_action(goal_world, client):
+    """DIRECT has no OpenGL window: PyBullet falls back to its software renderer, enough to check the frames."""
+    replay = load_replay_module()
+    _, robot = goal_world
+
+    class Writer(list):
+        append_data = list.append
+
+    writers = {"behind": Writer(), "side": Writer()}
+    recorder = replay.VideoRecorder(lambda obs: "action", robot, writers, (64, 36), client)
+    assert [recorder(None) for _ in range(3)] == ["action"] * 3
+    for frames in writers.values():
+        assert [f.shape for f in frames] == [(36, 64, 3)] * 3
+    assert not np.array_equal(writers["behind"][0], writers["side"][0])
+
+
 def test_choose_genome_takes_the_generation_or_the_winner(tmp_path):
     import pickle
     import types

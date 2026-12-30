@@ -1,0 +1,41 @@
+# Example of the kick and of velocity control: random actions push the robot out of the rest pose for 0.5 s, then the
+# network should bring it back and stand. Outputs are joint velocities, so any constant output other than 0 drifts.
+# The goal and the clock do not score here: they keep the inputs of full_body.ini, so that a walking run with the same
+# control_mode can continue from a checkpoint of this one (--restore).
+#
+#   --train_config standing.yaml --neat_config full_body.ini
+
+simulation:
+  physics_frequency: 480          # [Hz] physics steps per second
+  gravity: [0.0, 0.0, -9.81]      # [m/s^2]
+  num_solver_iterations: 50       # contact solver of Bullet
+
+environment:
+  type: flat_environment
+  track_length: 200               # [m] arena along x
+  track_width: 200                # [m] arena along y
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0                   # multiplied by the friction of the robot's links
+  lowest_ground_point: -0.2       # [m] the walls reach down to it
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5               # [m] free space around start_pos
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true, control_mode: velocity}   # output 1 = max_joint_velocity (21 rad/s)
+
+episode:
+  episode_time: 10
+  k: 8
+  end_on_body_contact: false      # a fallen robot stays in the episode and scores 0 through the height
+  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: true}
+  clock: {signal: sin_cos, frequency: 3.0}
+  kick:
+    duration: 0.5                 # [s] at the start of the episode
+    velocity: 0.1                 # largest random action; new kicks come with new_goals_every_generation
+
+fitness:
+  function: posture_x_height      # closeness of the joints to the rest pose after the kick
+  params: {height_low: 0.13, height_high: 0.25, posture_sigma: 0.5}   # posture_sigma [rad]: smaller = stricter

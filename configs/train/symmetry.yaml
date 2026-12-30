@@ -1,0 +1,42 @@
+# Example of the clock and the symmetry: the network drives only the front right leg (3 outputs), the other legs
+# repeat its actions later, by the phases of the chosen gait. They have no feedback of their own.
+# In general.yaml (leg_module) every leg computes its actions from its own state instead.
+#
+#   --train_config symmetry.yaml --neat_config symmetric_leg.ini
+
+simulation:
+  physics_frequency: 480          # [Hz] physics steps per second
+  gravity: [0.0, 0.0, -9.81]      # [m/s^2]
+  num_solver_iterations: 50       # contact solver of Bullet
+
+environment:
+  type: flat_environment
+  track_length: 200               # [m] arena along x
+  track_width: 200                # [m] arena along y
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0                   # multiplied by the friction of the robot's links
+  lowest_ground_point: -0.2       # [m] the walls reach down to it
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5               # [m] free space around start_pos
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true, control_mode: position_offset, action_amplitude: 0.6, position_gain: 0.05}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: true
+  low_trunk: {fraction: 0.8, time: 0.5}
+  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}   # straight: copied legs cannot turn
+  clock:
+    signal: sin_cos               # or square: signs of sin and cos
+    frequency: 3.0                # [Hz]; the period must be a whole number of actions (60 / 3 = 20)
+  symmetry:
+    pattern: trot                 # trot (diagonal pairs), pace (one side), bound (front, rear), walk (four beats)
+
+fitness:
+  function: goal_progress_x_height
+  params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25}

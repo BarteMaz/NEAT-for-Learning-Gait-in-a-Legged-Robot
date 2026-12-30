@@ -1,0 +1,63 @@
+# General example: every section and every mechanic of the episode, set up as the final solution of the project.
+# One small network drives one leg and is called for all four, the robot walks to goals with turns of up to 60 deg.
+#
+#   uv run python scripts/train.py --train_config general.yaml --neat_config leg_module.ini --seed 1 \
+#       --generations 100 --workers 12 --name <run> --series <series>
+#
+# The other examples show single mechanics: goals.yaml, symmetry.yaml, standing.yaml, rough_terrain.yaml.
+
+simulation:
+  physics_frequency: 480          # [Hz] physics steps per second
+  gravity: [0.0, 0.0, -9.81]      # [m/s^2]
+  num_solver_iterations: 50       # contact solver of Bullet
+
+environment:
+  type: flat_environment          # or rough_environment (rough_terrain.yaml), slope_environment
+  track_length: 200               # [m] arena along x
+  track_width: 200                # [m] arena along y
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0                   # multiplied by the friction of the robot's links
+  lowest_ground_point: -0.2       # [m] the walls reach down to it
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5               # [m] free space around start_pos
+
+robot:
+  spec: a1                        # Unitree A1
+  overrides:                      # any field of RobotSpec
+    center_joint_positions: true  # joint angle inputs relative to the rest pose (0 = standing)
+    control_mode: position_offset # outputs are angles around the rest pose; or velocity (standing.yaml)
+    action_amplitude: 0.6         # [rad] target = rest pose + 0.6 * output
+    position_gain: 0.05           # share of the angle error removed in one physics step
+
+episode:
+  episode_time: 30                # [s]
+  k: 8                            # physics steps per action: 480 / 8 = 60 actions per second
+
+  # ends of the episode besides the time limit, a wall and a tilt of the trunk
+  end_on_body_contact: true       # any part other than the toes touches the ground
+  low_trunk: {fraction: 0.8, time: 0.5}   # trunk below 80% of the standing height for 0.5 s without a break
+
+  # goals: adds 2 inputs (direction to the goal: forward, sideways)
+  goal:
+    distance: 5.0                 # [m] between consecutive goals
+    max_turn_angle: 1.047197      # [rad] = 60 deg; 0.0 = straight ahead, 0.523599 = 30 deg
+    reach_radius: 0.3             # [m]
+    wall_margin: 1.0              # [m] smallest distance of a goal from the walls
+    new_goals_every_generation: true   # false: the same route in the whole run
+
+  # clock: adds 2 inputs (sin and cos of the phase)
+  clock: {signal: sin_cos, frequency: 3.0}   # [Hz]; signal: sin_cos or square
+
+  # one network per leg: 13 inputs and 3 outputs, needs goal and clock (sin_cos); excludes symmetry (symmetry.yaml)
+  leg_module: {pattern: trot}     # trot, pace, bound or walk
+
+  # not used here: kick (standing.yaml), symmetry (symmetry.yaml), hold at the goals (goals.yaml)
+
+fitness:
+  function: goal_progress_x_height   # all functions: FitnessFunction in training/fitness.py
+  params:
+    goal_bonus: 0.05              # for every reached goal
+    height_low: 0.13              # [m] trunk height that scores 0 ...
+    height_high: 0.25             # ... and that scores fully

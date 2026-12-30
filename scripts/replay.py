@@ -113,79 +113,44 @@ class GoalMarkers:
             p.changeVisualShape(self.markers[index], -1, rgbaColor=color, physicsClientId=self.client_id)
 
 
-class VideoRecorder:
-    def __init__(self, policy, video_writer: imageio.core.format.Format.Writer, frame_width: int, frame_height: int, client_id: int):
-        self.policy = policy
-        self.writer = video_writer
-        self.frame_width = frame_width
-        self.frame_height = frame_height
-        self.client_id = client_id
-        self.aspect_ratio = self.frame_width / self.frame_height
-        self.fov = 60
-        self.near = 0.01
-        self.far = 100
-
-    def __call__(self, observation):
-        action = self.policy(observation)
-        self.capture()
-        return action
-
-    def capture(self):
-        view_matrix = p.getDebugVisualizerCamera(physicsClientId=self.client_id)[2]
-        projection_matrix = p.computeProjectionMatrixFOV(self.fov, self.aspect_ratio, self.near, self.far)
-        image = p.getCameraImage(
-            width=self.frame_width,
-            height=self.frame_height,
-            viewMatrix=view_matrix,
-            projectionMatrix=projection_matrix,
-            renderer=p.ER_BULLET_HARDWARE_OPENGL,
-            physicsClientId=self.client_id
-        )
-        frame = np.reshape(np.array(image[2], dtype=np.uint8), (self.frame_height, self.frame_width, 4))[:,:,:3]
-        self.writer.append_data(frame)
-
-
-# follow camera: third person, behind and slightly above the trunk; F switches it on and off
+# follow camera: F switches it on and off, 1 and 2 choose the view (behind the robot, from its right side)
 FOLLOW_KEY = ord("f")
 CAMERA_DISTANCE = 1.2  # m from the trunk
 CAMERA_PITCH = -20.0  # deg, looking slightly down
-CAMERA_SMOOTHING = 0.1  # share of the new heading and position taken per action (about 0.15 s at 60 Hz)
+SIDE_CAMERA_PITCH = -10.0  # deg, almost level: the legs and the ground contacts are visible
+CAMERA_SMOOTHING = 0.1  # share of the new heading and height taken per action (about 0.15 s at 60 Hz)
 
 
 def third_person_view(position: tuple[float, float, float], heading: float) -> tuple[float, float, float, list[float]]:
     """Arguments of resetDebugVisualizerCamera for a camera behind a trunk heading `heading` [rad].
-
     PyBullet puts the camera on the -y side of the target for cameraYaw = 0 deg and turns it with the
     yaw, so the camera is behind a trunk heading along +x (heading 0) at cameraYaw = -90 deg.
     """
     return CAMERA_DISTANCE, math.degrees(heading) - 90.0, CAMERA_PITCH, list(position)
 
+def side_view(position: tuple[float, float, float], heading: float) -> tuple[float, float, float, list[float]]:
+    """As third_person_view, for a camera on the right side of the trunk (the robot walks to the right)."""
+    return CAMERA_DISTANCE, math.degrees(heading), SIDE_CAMERA_PITCH, list(position)
 
-class FollowCamera:
-    """Policy wrapper: the GUI camera follows the robot from behind (third person); F switches it on and off.
 
-    Following starts switched on. While it is off the mouse moves the camera as usual. The heading and the
-    target are smoothed, so the wobble of the trunk does not shake the view.
-    """
+VIEWS = {"behind": third_person_view, "side": side_view}
+VIEW_KEYS = {ord("1"): "behind", ord("2"): "side"}
 
-    def __init__(self, policy, robot: Robot, client_id: int, following: bool = True):
-        self.policy = policy
+
+class SmoothedPose:
+    """Position and heading of the trunk; the height and the heading are smoothed, so its wobble does not shake the view."""
+    def __init__(self, robot: Robot, client_id: int):
         self.robot = robot
         self.client_id = client_id
-        self.following = following
-        self.direction: np.ndarray | None = None  # smoothed (cos, sin) of the heading
-        self.target: np.ndarray | None = None  # smoothed trunk position
+        self.direction: np.ndarray | None = None
+        self.target: np.ndarray | None = None
+        self.reset()
 
-    def __call__(self, observation):
-        keys = p.getKeyboardEvents(physicsClientId=self.client_id)
-        if keys.get(FOLLOW_KEY, 0) & p.KEY_WAS_TRIGGERED:
-            self.following = not self.following
-            self.direction, self.target = None, None  # no smoothing from a stale view
-        if self.following:
-            self.follow()
-        return self.policy(observation)
+    def reset(self) -> None:
+        self.direction = None  # smoothed (cos, sin) of the heading
+        self.target = None  # trunk position, height smoothed
 
-    def follow(self) -> None:
+    def update(self) -> tuple[tuple[float, float, float], float]:
         position, orientation = p.getBasePositionAndOrientation(self.robot.robot_id, physicsClientId=self.client_id)
         heading = p.getEulerFromQuaternion(orientation)[2]
         direction, target = np.array([math.cos(heading), math.sin(heading)]), np.array(position)
@@ -193,10 +158,86 @@ class FollowCamera:
             self.direction, self.target = direction, target
         else:
             self.direction += CAMERA_SMOOTHING * (direction - self.direction)
-            self.target += CAMERA_SMOOTHING * (target - self.target)
-        smoothed_heading = math.atan2(self.direction[1], self.direction[0])
-        distance, yaw, pitch, look_at = third_person_view(tuple(self.target), smoothed_heading)
+            # x and y without smoothing: at 3 m/s it would keep the camera 0.4 m behind the robot
+            target[2] = self.target[2] + CAMERA_SMOOTHING * (target[2] - self.target[2])
+            self.target = target
+        return tuple(self.target), math.atan2(self.direction[1], self.direction[0])
+
+
+class FollowCamera:
+    """Policy wrapper: the GUI camera follows the robot, from behind (key 1) or from its side (key 2); F switches
+    the following on and off.
+
+    Following starts switched on. While it is off the mouse moves the camera as usual.
+    """
+
+    def __init__(self, policy, robot: Robot, client_id: int, following: bool = True, view: str = "behind"):
+        self.policy = policy
+        self.client_id = client_id
+        self.following = following
+        self.view = view
+        self.pose = SmoothedPose(robot, client_id)
+
+    def __call__(self, observation):
+        keys = p.getKeyboardEvents(physicsClientId=self.client_id)
+        if keys.get(FOLLOW_KEY, 0) & p.KEY_WAS_TRIGGERED:
+            self.following = not self.following
+            self.pose.reset()  # no smoothing from a stale view
+        for key, view in VIEW_KEYS.items():
+            if keys.get(key, 0) & p.KEY_WAS_TRIGGERED:
+                self.view = view
+        if self.following:
+            self.follow()
+        return self.policy(observation)
+
+    def follow(self) -> None:
+        distance, yaw, pitch, look_at = VIEWS[self.view](*self.pose.update())
         p.resetDebugVisualizerCamera(distance, yaw, pitch, look_at, physicsClientId=self.client_id)
+
+
+RECORDING_SIZE = (1920, 1080)  # pixels
+RECORDING_QUALITY = 8  # of imageio: 0-10, its default 5 blurs thin moving legs
+FIELD_OF_VIEW = 60.0  # deg
+
+
+class VideoRecorder:
+    """Policy wrapper that records every view of `writers` (a name in VIEWS -> a video writer), one frame per action.
+    The recorded cameras follow the robot on their own, whatever the camera of the window shows.
+    """
+    def __init__(self, policy, robot: Robot, writers: dict, size: tuple[int, int], client_id: int):
+        self.policy = policy
+        self.writers = writers
+        self.width, self.height = size
+        self.client_id = client_id
+        self.pose = SmoothedPose(robot, client_id)
+        self.projection = p.computeProjectionMatrixFOV(FIELD_OF_VIEW, self.width / self.height, 0.05, 300.0)
+
+    def __call__(self, observation):
+        pose = self.pose.update()
+        for view, writer in self.writers.items():
+            writer.append_data(self.frame(*VIEWS[view](*pose)))
+        return self.policy(observation)
+
+    def frame(self, distance: float, yaw: float, pitch: float, look_at: list[float]) -> np.ndarray:
+        view_matrix = p.computeViewMatrixFromYawPitchRoll(look_at, distance, yaw, pitch, 0, 2)
+        image = p.getCameraImage(self.width, self.height, view_matrix, self.projection,
+                                 renderer=p.ER_BULLET_HARDWARE_OPENGL, physicsClientId=self.client_id)
+        return np.reshape(np.array(image[2], dtype=np.uint8), (self.height, self.width, 4))[:, :, :3]
+
+
+def connect_window(recording: bool) -> int:
+    """GUI server. PyBullet renders getCameraImage at the size of the WINDOW (1024 x 768 by default) and only repeats
+    pixels to reach a larger requested size, so a recording needs a window at least as large as its frames."""
+    if not recording:
+        return p.connect(p.GUI)
+    width, height = RECORDING_SIZE
+    client = p.connect(p.GUI, options=f"--width={width} --height={height}")
+    p.configureDebugVisualizer(p.COV_ENABLE_GUI, 0, physicsClientId=client)  # no side panels
+    window = p.getDebugVisualizerCamera(physicsClientId=client)[:2]
+    if window[0] < width or window[1] < height:
+        print(f"WARNING: the window has only {window[0]} x {window[1]} pixels, so the {width} x {height} recording "
+              f"will be blurred; use a larger screen or a smaller RECORDING_SIZE")
+    return client
 
 
 def choose_genome(run_dir: Path, winner, generation: int | None):
@@ -233,7 +274,7 @@ def main(arguments):
     realtime_policy = realtime(policy, dt * training_config.episode_params.k * arguments.delay)
 
     # recreate simulation
-    client = p.connect(p.GUI)
+    client = connect_window(arguments.record is not None)
     prepare_simulation(training_config.simulation_data, client)
     env = create_environment(training_config.env_type, training_config.env_data, client, training_config.seed)
     robot = Robot(training_config.robot_spec, env.get_starting_pos(), client)
@@ -248,20 +289,24 @@ def main(arguments):
         realtime_policy = GoalMarkers(realtime_policy, robot, env, training_config.episode_params.goal,
                                       goal_seed, client, action_time=training_config.episode_params.k * training_config.simulation_data.dt)
 
-    # third person camera behind the robot, F switches following on and off
+    # camera following the robot
     realtime_policy = FollowCamera(realtime_policy, robot, client)
-    print("F in the simulation window: the camera follows the robot on/off")
+    print("Keys in the simulation window: F - the camera follows the robot on/off, 1 - from behind, 2 - from the side")
 
     if arguments.record is not None:
         recording_path = PROJECT_ROOT / "figures" / arguments.series / arguments.run_name
         fps = 1 / (dt * training_config.episode_params.k)
         recording_path.mkdir(parents=True, exist_ok=True)
-        writer = imageio.get_writer(recording_path / f"{arguments.record}.mp4", fps=fps, macro_block_size=1)
-        realtime_policy = VideoRecorder(realtime_policy, writer, 1920, 1080, client)
+        # macro_block_size=1 keeps 1920 x 1080 (by default the height is stretched to a multiple of 16: 1088)
+        writers = {view: imageio.get_writer(recording_path / f"{arguments.record}_{view}.mp4", fps=fps,
+                                            macro_block_size=1, quality=RECORDING_QUALITY)
+                   for view in arguments.views}
+        realtime_policy = VideoRecorder(realtime_policy, robot, writers, RECORDING_SIZE, client)
         try:
             metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, goal_seed)
         finally:
-            writer.close()
+            for writer in writers.values():
+                writer.close()
     else:
         metrics = run_episode(robot, env, realtime_policy, dt, training_config.episode_params, goal_seed)
     p.disconnect(physicsClientId=client)
@@ -284,7 +329,9 @@ if __name__ == "__main__":
     parser.add_argument("--delay", type=int, default=1)
     parser.add_argument("--generation", type=int, default=None,
                         help="replay the best genome of this generation instead of the winner")
-    parser.add_argument("--record", type=str, default=None, help="Record the replay of the best genome")
+    parser.add_argument("--record", type=str, default=None, help="record the replay to figures/<series>/<run_name>/<RECORD>_<view>.mp4")
+    parser.add_argument("--views", nargs="+", choices=list(VIEWS), default=list(VIEWS),
+                        help="views to record, one file each (default: all)")
     args = parser.parse_args()
 
     main(args)

@@ -1,0 +1,42 @@
+# Example of the environment: bumpy terrain (heightfield) made from random waves; the terrain depends on --seed.
+# The network drives all 12 joints.
+#
+#   --train_config rough_terrain.yaml --neat_config full_body.ini
+
+simulation:
+  physics_frequency: 480          # [Hz] physics steps per second
+  gravity: [0.0, 0.0, -9.81]      # [m/s^2]
+  num_solver_iterations: 50       # contact solver of Bullet
+
+environment:
+  type: rough_environment
+  track_length: 80.0              # [m], a multiple of cell_size
+  track_width: 80.0
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2       # [m] at least as deep as the amplitude
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5               # [m] radius of the flat area around start_pos
+  transition_distance: 1.0        # [m] ring blending the flat area into the terrain
+  cell_size: 0.25                 # [m] grid of the heights
+  amplitude: 0.08                 # [m] highest bump and deepest hollow
+  n_waves: 10
+  wavelength_range: [1.0, 3.0]    # [m] the shortest wave at least 4 cells long
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true, control_mode: position_offset, action_amplitude: 0.6, position_gain: 0.05}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: true
+  low_trunk: {fraction: 0.8, time: 0.5}   # height above the terrain under the trunk
+  goal: {distance: 5.0, max_turn_angle: 0.523599, reach_radius: 0.3, wall_margin: 1.0, new_goals_every_generation: true}
+  clock: {signal: sin_cos, frequency: 3.0}
+
+fitness:
+  function: goal_progress_x_height
+  params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25}
