@@ -77,7 +77,7 @@ def with_turn_angle(config: TrainingConfig, max_turn_angle: float | None) -> Tra
 
 def _policy(candidate: Candidate, robot: Robot, config: TrainingConfig):
     if candidate.genome is not None:
-        return make_policy(create_network(candidate.genome, candidate.neat_config))
+        return make_policy(create_network(candidate.genome, candidate.neat_config), config.episode_params)
     if candidate.baseline == "trot":
         return trot_policy(robot, config.simulation_data.dt, config.episode_params.k, **TROT)
     return standing_policy()

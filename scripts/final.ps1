@@ -1,0 +1,1 @@
+foreach ($s in 1,2,3) { uv run python scripts/train.py --train_config tconfig_final_pos_leg.yaml --neat_config S05_t18_leg.ini --seed $s --generations 300 --workers 12 --name F_leg --series final_long_2026-12-27 }

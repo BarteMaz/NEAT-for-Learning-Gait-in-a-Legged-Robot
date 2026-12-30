@@ -17,11 +17,17 @@ D3  one population evaluated by the parallel workers and one by one in the main 
     mode of train.py); the elites of the checkpoint also carry the fitness they got in the original
     training run, which is compared as well.
 
+Negative control (2026-12-27): --without_flag runs D1 with deterministicOverlappingPairs = 0, switched off in every
+worker after init_worker. Differences are the EXPECTED result: they show that D1 can detect a lack of determinism and
+that the flag is needed. The flag also changes the simulation itself, so fitness_1 of the two D1 tables may differ:
+results can be compared only when all of them were obtained with the same setting.
+
 Nothing in src/ or train.py changes: the script reuses init_worker, eval_genome and restore_population.
 The result holds for the machine and the PyBullet build it runs on.
 
 Usage (from the repository root):
     uv run python scripts/check_determinism.py --workers 12
+    uv run python scripts/check_determinism.py --workers 12 --without_flag --name control_without_flag
 """
 import argparse
 import copy
@@ -36,6 +42,7 @@ from pathlib import Path
 from time import perf_counter
 
 import neat
+import pybullet as p
 from train import NEAT_CONFIG_PATH, RESULTS_PATH, TRAIN_CONFIG_PATH, restore_population
 
 from neat_walking_robot.neat_setup import load_neat_config
@@ -68,10 +75,15 @@ def evaluate_with_metrics(genome, config) -> tuple[float, bytes]:
     bit-for-bit equal metrics."""
     training_config = _worker["config"]
     net = neat.nn.FeedForwardNetwork.create(genome, config)
-    metrics = run_episode(_worker["robot"], _worker["env"], make_policy(net), training_config.simulation_data.dt,
+    metrics = run_episode(_worker["robot"], _worker["env"], make_policy(net, training_config.episode_params), training_config.simulation_data.dt,
                           training_config.episode_params, training_config.seed)
     fitness = FITNESS[training_config.fitness_function](metrics, training_config.fitness_params)
     return fitness, pickle.dumps(metrics)
+
+
+def init_worker_without_flag(training_config) -> None:
+    init_worker(training_config)
+    p.setPhysicsEngineParameter(deterministicOverlappingPairs=0, physicsClientId=_worker["client"])
 
 
 def d1_protocol(task) -> dict:
@@ -122,12 +134,13 @@ def run_d0(series_names: tuple[str, ...]) -> list[dict]:
 
 
 def run_d1(genomes: list, neat_config, training_config, protocols: int, others: int, workers: int,
-           rng: random.Random) -> list[dict]:
+           rng: random.Random, without_flag: bool = False) -> list[dict]:
     tasks = []
     for _ in range(protocols):
         first, *rest = rng.sample(genomes, others + 1)
         tasks.append((first, rest, neat_config))
-    with Pool(workers, initializer=init_worker, initargs=(training_config,)) as pool:
+    initializer = init_worker_without_flag if without_flag else init_worker
+    with Pool(workers, initializer=initializer, initargs=(training_config,)) as pool:
         return pool.map(d1_protocol, tasks, chunksize=1)
 
 
@@ -237,6 +250,8 @@ def summarize(rows: list[dict], *flags: str) -> dict:
 
 
 def main(arguments) -> None:
+    if arguments.without_flag:
+        arguments.tests = ["d1"]
     checkpoint = RESULTS_PATH / arguments.checkpoint
     if not checkpoint.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint}")
@@ -262,7 +277,7 @@ def main(arguments) -> None:
     if "d1" in arguments.tests:
         start = perf_counter()
         rows = run_d1(genomes, load_neat_config(neat_config_path), training_config, arguments.d1_protocols,
-                      arguments.d1_others, arguments.workers, rng)
+                      arguments.d1_others, arguments.workers, rng, arguments.without_flag)
         write_csv(results_path / "d1_protocol.csv", rows)
         summary["d1"] = summarize(rows, "fitness_equal", "metrics_equal") | {"seconds": perf_counter() - start}
         print("D1:", summary["d1"])
@@ -294,6 +309,9 @@ def main(arguments) -> None:
         json.dump(summary, f, ensure_ascii=False, indent=2)
 
     print(f"\nResults: {results_path}")
+    if arguments.without_flag:
+        print(f"Negative control: {failed} of the comparisons differ (differences are expected without the flag)")
+        return
     print("ALL EQUAL (bit for bit)" if failed == 0 else f"DIFFERENCES FOUND: {failed} checks failed")
 
 
@@ -306,6 +324,8 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=1, help="seed of the run the checkpoint comes from")
     parser.add_argument("--workers", type=int, default=12)
     parser.add_argument("--tests", nargs="+", choices=TESTS, default=list(TESTS))
+    parser.add_argument("--without_flag", action="store_true",
+                        help="negative control: only D1, with deterministicOverlappingPairs = 0")
     parser.add_argument("--d1_protocols", type=int, default=48)
     parser.add_argument("--d1_others", type=int, default=5)
     parser.add_argument("--d2_generations", type=int, default=20)

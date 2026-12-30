@@ -16,6 +16,11 @@ from neat_walking_robot.training.episode_mechanics.goals import (
     create_goal_tracker,
 )
 from neat_walking_robot.training.episode_mechanics.kick import KickParams, kick_actions
+from neat_walking_robot.training.episode_mechanics.leg_module import LegModuleParams
+from neat_walking_robot.training.episode_mechanics.low_trunk import (
+    LowTrunkDetector,
+    LowTrunkParams,
+)
 from neat_walking_robot.training.episode_mechanics.symmetry import (
     SymmetryExpander,
     SymmetryParams,
@@ -27,6 +32,7 @@ class EndReason(Enum):
     FALL = "fall detected"
     TIME_LIMIT = "time limit reached"
     BODY_CONTACT = "body-ground contact detected"
+    LOW_TRUNK = "trunk too low for too long"  # (2026-12-27)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,6 +44,8 @@ class EpisodeParams:
     kick: KickParams | None = None  # random actions at the start instead of the policy's (2026-12-18)
     symmetry: SymmetryParams | None = None  # the policy drives FR only, the other legs copy it (2026-12-18)
     end_on_body_contact: bool = True
+    low_trunk: LowTrunkParams | None = None  # None = a low trunk does not end the episode (2026-12-27)
+    leg_module: LegModuleParams | None = None  # one network called once per leg, see make_policy (2026-12-27)
     def __post_init__(self):
         if self.episode_time <= 0:
             raise ValueError("Episode time must be greater than 0")
@@ -148,6 +156,9 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
     expander = None if params.symmetry is None else SymmetryExpander(params.symmetry, params.clock, params.k * dt)
     rest = np.array([robot.rest_position[name] for name in robot.moving_joints])
     posture_error_list = []
+    standing_height = 0.0 if params.low_trunk is None else (
+        robot.start_base_position[2] - env.get_ground_level(start_x, start_y))
+    low_trunk = LowTrunkDetector(params.low_trunk, standing_height, params.k * dt)
 
     # METRICS VARIABLES
     max_distance = 0.0
@@ -268,6 +279,11 @@ def run_episode(robot: Robot, env: BaseEnvironment, policy, dt: float, params: E
 
         if np.abs(roll) > robot.fall_threshold or np.abs(pitch) > robot.fall_threshold:
             reason = EndReason.FALL
+            episode_duration = (n + 1) * params.k * dt
+            break
+
+        if low_trunk.update(body_height_list[-1]):
+            reason = EndReason.LOW_TRUNK
             episode_duration = (n + 1) * params.k * dt
             break
 

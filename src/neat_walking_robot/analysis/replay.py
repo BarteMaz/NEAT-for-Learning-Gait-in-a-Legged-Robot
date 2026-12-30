@@ -116,7 +116,7 @@ def simulate_episodes(run, jobs: list[tuple[object, int]]) -> dict[tuple[int, in
         for genome, goal_seed in jobs:
             if (genome.key, goal_seed) in results:
                 continue
-            policy = make_policy(create_network(genome, run.neat_config))
+            policy = make_policy(create_network(genome, run.neat_config), config.episode_params)
             metrics = run_episode(robot, env, policy, config.simulation_data.dt, config.episode_params,
                                   goal_seed=goal_seed)
             results[genome.key, goal_seed] = (metrics, fitness_function(metrics, config.fitness_params))

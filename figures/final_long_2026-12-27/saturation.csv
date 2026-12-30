@@ -1,0 +1,7 @@
+variant,seed,genomes,saturated,saturated_mean_of_genomes,joints_at_limit,full_episodes
+F_leg,1,generation 0,0.0,0.0,0.0,1.0
+F_leg,1,best of generation 299,0.0,0.0,0.0,1.0
+F_leg,2,generation 0,0.0,0.0,0.0,1.0
+F_leg,2,best of generation 299,0.01699074074074074,0.01699074074074074,0.0,1.0
+F_leg,3,generation 0,0.0,0.0,0.0,1.0
+F_leg,3,best of generation 299,0.10152777777777777,0.10152777777777777,0.0,1.0

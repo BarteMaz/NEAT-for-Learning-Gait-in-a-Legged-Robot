@@ -1,0 +1,36 @@
+# Final series (2026-12-27, supervisor's recommendations): tconfig_goal_clock_sc30_c.yaml (the setup "before") with
+# outputs as joint angles around the rest pose (rest + 0.6 rad * output), the episode ended also by any contact of a part
+# other than the toes with the ground (knees) and by a trunk below 80% of the standing height for 0.5 s.
+# Use with S05_t18_clock.ini (soft_tanh, 34 inputs, 12 outputs).
+simulation:
+  physics_frequency: 480
+  gravity: [0.0, 0.0, -9.81]
+  num_solver_iterations: 50
+
+environment:
+  type: flat_environment
+  track_length: 200
+  track_width: 200
+  wall_height: 3.0
+  wall_thickness: 0.25
+  ground_thickness: 0.2
+  friction: 1.0
+  lowest_ground_point: -0.2
+  start_pos: [0.0, 0.0]
+  buffer_space: 0.5
+
+robot:
+  spec: a1
+  overrides: {center_joint_positions: true, control_mode: position_offset, action_amplitude: 0.6, position_gain: 0.05}
+
+episode:
+  episode_time: 30
+  k: 8
+  end_on_body_contact: true
+  goal: {distance: 5.0, max_turn_angle: 0.0, reach_radius: 0.3, wall_margin: 1.0}
+  clock: {signal: sin_cos, frequency: 3.0}
+  low_trunk: {fraction: 0.8, time: 0.5}
+
+fitness:
+  function: goal_progress_x_height
+  params: {goal_bonus: 0.05, height_low: 0.13, height_high: 0.25}

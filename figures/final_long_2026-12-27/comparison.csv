@@ -1,0 +1,7 @@
+variant,seed,rules,goals,distance,duration,end_reason,mean_height,min_height,progress_speed,body_contact_share,steps_FR,steps_FL,steps_RR,steps_RL,duty_FR,duty_FL,duty_RR,duty_RL
+F_leg,1,own,17,89.387,30,TIME_LIMIT,0.2623,0.2374,2.9784,0.0,100,116,102,101,0.198,0.214,0.248,0.254
+F_leg,1,strict,17,89.387,30,TIME_LIMIT,0.2623,0.2374,2.9784,0.0,100,116,102,101,0.198,0.214,0.248,0.254
+F_leg,2,own,19,94.896,30,TIME_LIMIT,0.2529,0.2309,3.1596,0.0,172,168,166,169,0.341,0.336,0.402,0.406
+F_leg,2,strict,19,94.896,30,TIME_LIMIT,0.2529,0.2309,3.1596,0.0,172,168,166,169,0.341,0.336,0.402,0.406
+F_leg,3,own,20,99.516,30,TIME_LIMIT,0.2603,0.2308,3.3402,0.0,94,92,136,121,0.18,0.17,0.287,0.266
+F_leg,3,strict,20,99.516,30,TIME_LIMIT,0.2603,0.2308,3.3402,0.0,94,92,136,121,0.18,0.17,0.287,0.266

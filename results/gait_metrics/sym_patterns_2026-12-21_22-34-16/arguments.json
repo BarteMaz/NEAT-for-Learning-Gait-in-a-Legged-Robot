@@ -1,0 +1,24 @@
+{
+  "genome": [
+    "sym_patterns_2026-12-21/sym_pace_1_2026-12-21_13-27-13",
+    "sym_patterns_2026-12-21/sym_pace_2_2026-12-21_16-36-01",
+    "sym_patterns_2026-12-21/sym_pace_3_2026-12-21_20-11-51",
+    "sym_patterns_2026-12-21/sym_bound_1_2026-12-21_14-45-11",
+    "sym_patterns_2026-12-21/sym_bound_2_2026-12-21_18-21-07",
+    "sym_patterns_2026-12-21/sym_bound_3_2026-12-21_15-14-34",
+    "sym_patterns_2026-12-21/sym_walk_1_2026-12-21_13-27-57",
+    "sym_patterns_2026-12-21/sym_walk_2_2026-12-21_14-26-22",
+    "sym_patterns_2026-12-21/sym_walk_3_2026-12-21_17-06-04",
+    "E2_2026-12-19/E2_sym_c_1_2026-12-19_13-33-57:199",
+    "E2_2026-12-19/E2_sym_c_2_2026-12-19_17-03-04:199",
+    "E2_2026-12-19/E2_sym_c_3_2026-12-19_19-07-05:199"
+  ],
+  "baseline": [],
+  "baseline_config": "tconfig_goal.yaml",
+  "seed": 1,
+  "paths": 40,
+  "max_turn_angle": 0.0,
+  "terrain_seed": null,
+  "workers": 12,
+  "name": "sym_patterns"
+}

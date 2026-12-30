@@ -7,6 +7,9 @@ import pybullet as p
 from neat_walking_robot.robot.joints import JointType, get_joints_info
 
 
+CONTROL_MODES = ("velocity", "position_offset")
+
+
 @dataclass(frozen=True, kw_only=True)
 class RobotSpec:
     model_path: str
@@ -23,6 +26,19 @@ class RobotSpec:
     roll_and_pitch_scale: float
     # (2026-12-18) joint angle inputs relative to the rest position: 0 = the standing pose (same scale as before)
     center_joint_positions: bool = False
+    # (2026-12-27) meaning of the network outputs: "velocity" = joint velocity as a fraction of max_joint_velocity,
+    # "position_offset" = joint angle target: rest position + action_amplitude * output
+    control_mode: str = "velocity"
+    action_amplitude: float = 0.6  # [rad], position_offset only
+    position_gain: float = 0.05  # share of the angle error removed per physics step, position_offset only
+
+    def __post_init__(self):
+        if self.control_mode not in CONTROL_MODES:
+            raise ValueError(f"control_mode must be one of {CONTROL_MODES}, got {self.control_mode!r}")
+        if self.action_amplitude <= 0:
+            raise ValueError(f"action_amplitude must be greater than 0, got {self.action_amplitude}")
+        if not 0 < self.position_gain <= 1:
+            raise ValueError(f"position_gain must be in (0, 1], got {self.position_gain}")
 
 
 
@@ -80,6 +96,10 @@ class Robot:
         # velocity and effort limits
         self.max_joint_velocity = spec.max_joint_velocity
         self.max_joint_effort = spec.max_joint_effort
+        # meaning of the actions
+        self.control_mode = spec.control_mode
+        self.action_amplitude = spec.action_amplitude
+        self.position_gain = spec.position_gain
         # friction
         self.toes_friction = spec.toes_friction
         self.body_friction = spec.body_friction
@@ -198,8 +218,31 @@ class Robot:
         self.start_base_orientation = base_info[1]
         
 
+    def joint_targets(self, values: list[float]) -> list[float]:
+        """Joint angle targets of position_offset [rad]: rest position + amplitude * output, inside the joint limits."""
+        targets = []
+        for value, name in zip(values, self.moving_joints, strict=True):
+            low, high = self.moving_joints_position_limits[name]
+            offset = self.action_amplitude * float(np.clip(value, -1.0, 1.0))
+            targets.append(float(np.clip(self.rest_position[name] + offset, low, high)))
+        return targets
+
     def apply_action(self, values: list[float]) -> None:
-        
+        if self.control_mode == "position_offset":
+            # one call per joint: only setJointMotorControl2 takes maxVelocity
+            for name, target in zip(self.moving_joints, self.joint_targets(values), strict=True):
+                p.setJointMotorControl2(
+                    bodyUniqueId=self.robot_id,
+                    jointIndex=self.moving_joints_id[name],
+                    controlMode=p.POSITION_CONTROL,
+                    targetPosition=target,
+                    positionGain=self.position_gain,
+                    force=self.max_joint_effort,
+                    maxVelocity=self.max_joint_velocity,
+                    physicsClientId=self.client_id
+                )
+            return
+
         joints_id = []
         joints_target_velocity = []
         joints_forces = []

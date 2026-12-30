@@ -1,7 +1,7 @@
 # Runs training experiments one after another (each starts when the previous one has finished).
 # Run from the repository root:  .\scripts\run_queue.ps1
-# Split between machines by "<name>_<seed>" items, e.g. on the laptop:  .\scripts\run_queue.ps1 -Only H1_hold_3
-# and on the PC:  .\scripts\run_queue.ps1 -Skip H1_hold_3
+# Split between machines by "<name>_<seed>" items, e.g. on the laptop:  .\scripts\run_queue.ps1 -Only F_leg_3
+# and on the PC:  .\scripts\run_queue.ps1 -Skip F_leg_3
 # A run with `restore_from` continues from the last checkpoint of that run with the same seed in this series (latest
 # folder): keep both items of one seed on the same machine, the earlier one comes first in $runs.
 # Output of every run goes to logs/<name>_<seed>.log; a failed run does not stop the queue.
@@ -13,20 +13,27 @@ param(
     [string[]]$Skip = @()    # run everything but these "<name>_<seed>" items
 )
 
-# Goal and hold H1 (2026-12-21): walking to the goals (turns up to 60 deg) and standing 2 s at each of them in the rest
-# pose (fitness goal_hold_x_height), restored from the best walker of curriculum C1 ($c1Checkpoint, the same for
-# every seed), clock sin_cos 3.0 Hz, centred joint inputs, PD25_t18_clock_mid.ini, 300 generations.
+# Final series (2026-12-27, the supervisor's recommendations): before and after the change of the outputs. All runs from
+# scratch, population 100 (in the .ini files), 50 generations, goals straight ahead, the same fitness.
+#   F_before         joint velocities, plain_tanh, end only on a tilt of the trunk (the setup of E2_ctrl_c)
+#   F_before_strict  the same with the strict end (knees on the ground, low trunk): the effect of that rule alone
+#   F_pos            rest pose + 0.6 rad * output, soft_tanh, strict end, 12 outputs
+#   F_pos_noclock    F_pos without the clock inputs
+#   F_leg            F_pos with one small network called once per leg (trot)
 # A run with its own `seeds` runs only for those seeds, with its own `generations` that many generations, and with
 # `restore` continues from that checkpoint (relative to results/) instead of $restore.
-$c1Checkpoint = "curriculum_C1_2026-12-20/C1_a60_3_2026-12-21_06-21-52/neat-checkpoint-290"  # validated gen 289
 $runs = @(
-    @{ name = "H1_hold"; config = "tconfig_goal_a60_clock_sc30_c_hold.yaml"; neat = "PD25_t18_clock_mid.ini"; restore = $c1Checkpoint }
+    @{ name = "F_before";        config = "tconfig_goal_clock_sc30_c.yaml";    neat = "PD25_t18_clock_mid_p100.ini" },
+    @{ name = "F_before_strict"; config = "tconfig_final_vel_strict.yaml";     neat = "PD25_t18_clock_mid_p100.ini" },
+    @{ name = "F_pos";           config = "tconfig_final_pos.yaml";            neat = "S05_t18_clock.ini" },
+    @{ name = "F_pos_noclock";   config = "tconfig_final_pos_noclock.yaml";    neat = "S05_t18.ini" },
+    @{ name = "F_leg";           config = "tconfig_final_pos_leg.yaml";        neat = "S05_t18_leg.ini" }
 )
-$series = "hold_H1_2026-12-21"   # subdirectory of results/ for all runs of this queue
+$series = "final_2026-12-27"   # subdirectory of results/ for all runs of this queue
 $seeds = @(1, 2, 3)       # e.g. @(1, 2, 3) for several seeds per variant
 # population to continue from (relative to results/) for runs without their own restore; $null starts from scratch
 $restore = $null
-$generations = 300
+$generations = 50
 $workers = 12
 
 New-Item -ItemType Directory -Force -Path logs | Out-Null
@@ -62,5 +69,3 @@ foreach ($seed in $seeds) {
     }
 }
 Write-Host "$(Get-Date -Format T)  all runs finished"
-
-# .\scripts\run_queue.ps1 -Only sym_walk_1,sym_walk_2,sym_walk_3,sym_bound_3

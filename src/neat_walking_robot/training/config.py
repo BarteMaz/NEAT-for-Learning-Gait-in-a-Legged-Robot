@@ -18,6 +18,8 @@ from neat_walking_robot.training.episode import EpisodeParams
 from neat_walking_robot.training.episode_mechanics.clock import ClockParams, ClockSignal
 from neat_walking_robot.training.episode_mechanics.goals import GoalParams, GoalTracker
 from neat_walking_robot.training.episode_mechanics.kick import KickParams
+from neat_walking_robot.training.episode_mechanics.leg_module import LegModuleParams
+from neat_walking_robot.training.episode_mechanics.low_trunk import LowTrunkParams
 from neat_walking_robot.training.episode_mechanics.symmetry import (
     SymmetryExpander,
     SymmetryParams,
@@ -156,6 +158,38 @@ def _load_symmetry(episode: dict) -> SymmetryParams | None:
     return SymmetryParams(pattern=SymmetryPattern(section["pattern"]))
 
 
+def _load_low_trunk(episode: dict) -> LowTrunkParams | None:
+    """End of the episode when the trunk stays low, from 'episode.low_trunk' (fraction of the standing height,
+    time [s]); None when the key is absent."""
+    if "low_trunk" not in episode:
+        return None
+    section = episode["low_trunk"]
+    if not isinstance(section, dict):
+        raise TypeError(f"'episode.low_trunk' must be a mapping of low trunk parameters, got {section!r}")
+    _check_keys("episode.low_trunk", section, {f.name for f in fields(LowTrunkParams)})
+    _check_required("episode.low_trunk", section, _required_fields(LowTrunkParams))
+    return LowTrunkParams(fraction=float(section["fraction"]), time=float(section["time"]))
+
+
+def _load_leg_module(episode: dict) -> LegModuleParams | None:
+    """One network called once per leg, from 'episode.leg_module' (pattern: a SymmetryPattern value); None when the
+    key is absent. It needs the clock (the phases of the legs) and replaces 'episode.symmetry'."""
+    if "leg_module" not in episode:
+        return None
+    section = episode["leg_module"]
+    if not isinstance(section, dict):
+        raise TypeError(f"'episode.leg_module' must be a mapping of leg module parameters, got {section!r}")
+    _check_keys("episode.leg_module", section, {f.name for f in fields(LegModuleParams)})
+    _check_required("episode.leg_module", section, _required_fields(LegModuleParams))
+    if "clock" not in episode:
+        raise ValueError("'episode.leg_module' needs 'episode.clock': the phases of the legs are fractions of its period")
+    if ClockSignal(episode["clock"]["signal"]) is not ClockSignal.SIN_COS:
+        raise ValueError("'episode.leg_module' needs the clock signal sin_cos: only it can be shifted in phase")
+    if "symmetry" in episode:
+        raise ValueError("'episode.leg_module' and 'episode.symmetry' exclude each other")
+    return LegModuleParams(pattern=SymmetryPattern(section["pattern"]))
+
+
 def load_training_config(path: Path, seed: int) -> TrainingConfig:
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
@@ -182,7 +216,8 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     robot_spec = replace(ROBOT_SPECS[robot["spec"]], **_lists_to_tuples(robot.get("overrides") or {}))
 
     episode = raw["episode"]
-    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal", "clock", "kick", "symmetry"})
+    _check_keys("episode", episode, {"episode_time", "k", "end_on_body_contact", "goal", "clock", "kick", "symmetry",
+                                       "low_trunk", "leg_module"})
     _check_required("episode", episode, {"episode_time", "k"})
     # optional; a quoted "false" would be a non-empty string, i.e. true, so only a YAML bool is accepted
     if "end_on_body_contact" in episode and not isinstance(episode["end_on_body_contact"], bool):
@@ -195,9 +230,13 @@ def load_training_config(path: Path, seed: int) -> TrainingConfig:
     # optional kick at the start and symmetry of the controller (2026-12-18): absent = switched off
     kick_params = _load_kick(episode)
     symmetry_params = _load_symmetry(episode)
-    sections = ("goal", "clock", "kick", "symmetry")
+    # optional end on a low trunk and one network per leg (2026-12-27): absent = switched off
+    low_trunk_params = _load_low_trunk(episode)
+    leg_module_params = _load_leg_module(episode)
+    sections = ("goal", "clock", "kick", "symmetry", "low_trunk", "leg_module")
     episode_params = EpisodeParams(**{key: value for key, value in episode.items() if key not in sections},
-                                   goal=goal_params, clock=clock_params, kick=kick_params, symmetry=symmetry_params)
+                                   goal=goal_params, clock=clock_params, kick=kick_params, symmetry=symmetry_params,
+                                   low_trunk=low_trunk_params, leg_module=leg_module_params)
     # the policy must get some actions after the kick, otherwise posture_x_height divides by zero
     if kick_params is not None and kick_params.duration >= episode_params.episode_time:
         raise ValueError(f"episode.kick.duration ({kick_params.duration} s) must be shorter than episode_time")

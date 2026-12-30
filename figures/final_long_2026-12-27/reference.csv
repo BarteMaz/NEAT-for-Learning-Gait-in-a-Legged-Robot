@@ -1,0 +1,17 @@
+inputs,connections,initial_sigma,activation,saturated
+34,partial 0.25,0.1,"sigmoid(5 z), built-in",0.0014648148148148148
+34,partial 0.25,0.1,"tanh(2.5 z), built-in",0.0014648148148148148
+34,partial 0.25,0.1,"tanh(z), plain_tanh",0.0
+34,partial 0.25,0.1,"tanh(0.5 z), soft_tanh",0.0
+34,partial 0.25,1.0,"sigmoid(5 z), built-in",0.6875282407407407
+34,partial 0.25,1.0,"tanh(2.5 z), built-in",0.6875282407407407
+34,partial 0.25,1.0,"tanh(z), plain_tanh",0.3106923611111111
+34,partial 0.25,1.0,"tanh(0.5 z), soft_tanh",0.06697060185185186
+34,full,0.1,"sigmoid(5 z), built-in",0.017880324074074073
+34,full,0.1,"tanh(2.5 z), built-in",0.017880324074074073
+34,full,0.1,"tanh(z), plain_tanh",0.0
+34,full,0.1,"tanh(0.5 z), soft_tanh",0.0
+34,full,1.0,"sigmoid(5 z), built-in",0.8202388888888889
+34,full,1.0,"tanh(2.5 z), built-in",0.8202388888888889
+34,full,1.0,"tanh(z), plain_tanh",0.5651432870370371
+34,full,1.0,"tanh(0.5 z), soft_tanh",0.24353819444444444

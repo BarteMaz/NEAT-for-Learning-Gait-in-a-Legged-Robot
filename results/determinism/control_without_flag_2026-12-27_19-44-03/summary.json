@@ -1,0 +1,29 @@
+{
+  "arguments": {
+    "checkpoint": "flat_stage_0_2026-12-11/flat_stage_GP_1_2026-12-11_14-06-02/neat-checkpoint-300",
+    "train_config": "tconfig_goal.yaml",
+    "neat_config": "PD25_t18.ini",
+    "seed": 1,
+    "workers": 12,
+    "tests": [
+      "d1"
+    ],
+    "without_flag": true,
+    "d1_protocols": 48,
+    "d1_others": 5,
+    "d2_generations": 20,
+    "d2_sample": 20,
+    "name": "control_without_flag"
+  },
+  "population": 200,
+  "d1": {
+    "checks": 48,
+    "max_abs_diff": 0.3737296456936678,
+    "fitness_equal_failed": 38,
+    "fitness_equal_checked": 48,
+    "metrics_equal_failed": 38,
+    "metrics_equal_checked": 48,
+    "seconds": 76.00316380000004
+  },
+  "all_equal": false
+}
